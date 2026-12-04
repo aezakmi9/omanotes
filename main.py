@@ -6,8 +6,11 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
+import threading
+import time
 import tomllib
 import uuid
 
@@ -20,6 +23,10 @@ NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
 # Held while changing notes: the window, the bar and reminders all write them.
 NOTES_LOCK = os.path.join(DATA_DIR, "notes.lock")
 REMINDER_SNOOZE_MINUTES = 10
+# Last position and size of the window (Hyprland only).
+WINDOW_STATE_FILE = os.path.join(DATA_DIR, "window.json")
+WINDOW_SIZE = (360, 400)
+WINDOW_MIN_SIZE = (300, 320)
 # Older versions kept notes next to the app.
 OLD_NOTES_FILE = os.path.join(BASE_DIR, "notes.json")
 LEGACY_NOTES_FILE = os.path.join(BASE_DIR, "notes.txt")
@@ -342,6 +349,122 @@ def _notify(note):
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+# --- Window position (Hyprland) ---------------------------------------------
+# Wayland doesn't let apps place their own windows, so on Hyprland we ask the
+# compositor where the window is while it's open, and move it back on start.
+
+def _hypr(command):
+    """Send one request to Hyprland's socket; return the reply, or None."""
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not sig or not runtime:
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(1)
+            sock.connect(os.path.join(runtime, "hypr", sig, ".socket.sock"))
+            sock.sendall(command.encode())
+            reply = b""
+            while chunk := sock.recv(65536):
+                reply += chunk
+        return reply.decode(errors="replace")
+    except OSError:
+        return None
+
+
+def _hypr_json(command):
+    try:
+        return json.loads(_hypr("j/" + command) or "null")
+    except json.JSONDecodeError:
+        return None
+
+
+def _own_window():
+    for c in _hypr_json("clients") or []:
+        if c.get("pid") == os.getpid() and c.get("mapped", True):
+            return c
+    return None
+
+
+def _monitor_names():
+    return {m.get("name"): m for m in _hypr_json("monitors") or []}
+
+
+def _fits(state, monitors):
+    """True if the saved spot is fully on a monitor that is still connected."""
+    m = monitors.get(state.get("monitor"))
+    if not m:
+        return False
+    scale = m.get("scale") or 1
+    mx, my = m.get("x", 0), m.get("y", 0)
+    mw, mh = m.get("width", 0) / scale, m.get("height", 0) / scale
+    return (mx <= state["x"] and my <= state["y"]
+            and state["x"] + state["w"] <= mx + mw and state["y"] + state["h"] <= my + mh)
+
+
+def _load_window_state():
+    try:
+        with open(WINDOW_STATE_FILE) as f:
+            state = json.load(f)
+        if all(isinstance(state.get(k), int) for k in ("x", "y", "w", "h")):
+            return state
+    except (OSError, json.JSONDecodeError, AttributeError):
+        pass
+    return None
+
+
+def _dispatch(lua, legacy):
+    """Run a dispatcher: Lua syntax (Hyprland 0.56+), else the old syntax."""
+    reply = _hypr("dispatch " + lua)
+    if reply is None or reply.strip() != "ok":
+        _hypr("dispatch " + legacy)
+
+
+def _restore_window():
+    """Move the window back to where it was last time (if it still fits)."""
+    window = None
+    for _ in range(30):  # wait up to 3 s for the window to appear
+        window = _own_window()
+        if window:
+            break
+        time.sleep(0.1)
+    state = _load_window_state()
+    if not window or not state or not window.get("floating"):
+        return
+    if not _fits(state, _monitor_names()):
+        return
+    target = f'"address:{window["address"]}"'
+    w = max(state["w"], WINDOW_MIN_SIZE[0])
+    h = max(state["h"], WINDOW_MIN_SIZE[1])
+    _dispatch(f"hl.dsp.window.resize({{ x = {w}, y = {h}, relative = false, window = {target} }})",
+              f"resizewindowpixel exact {w} {h},address:{window['address']}")
+    _dispatch(f"hl.dsp.window.move({{ x = {state['x']}, y = {state['y']}, relative = false, window = {target} }})",
+              f"movewindowpixel exact {state['x']} {state['y']},address:{window['address']}")
+
+
+def _track_window(stop):
+    """Save the window's spot whenever it moves or is resized."""
+    last = _load_window_state()
+    while not stop.wait(2):
+        window = _own_window()
+        if not window or not window.get("floating"):
+            continue
+        (x, y), (w, h) = window.get("at", (0, 0)), window.get("size", (0, 0))
+        monitors = {m.get("id"): m.get("name") for m in _monitor_names().values()}
+        state = {"x": x, "y": y, "w": w, "h": h, "monitor": monitors.get(window.get("monitor"))}
+        if state != last:
+            tmp = WINDOW_STATE_FILE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(state, f)
+            os.replace(tmp, WINDOW_STATE_FILE)
+            last = state
+
+
+def _start_window_tracking():
+    _restore_window()
+    threading.Thread(target=_track_window, args=(threading.Event(),), daemon=True).start()
+
+
 def _take_window_lock():
     """Return the lock file if this process may open the window, else None.
 
@@ -437,15 +560,17 @@ def main():
         title="Focus Widget",
         url="index.html",
         js_api=Counter(),
-        width=360,
-        height=400,
-        resizable=False,
+        width=WINDOW_SIZE[0],
+        height=WINDOW_SIZE[1],
+        min_size=WINDOW_MIN_SIZE,
+        resizable=True,
         frameless=True,
         easy_drag=False,
         transparent=True,
     )
 
-    webview.start(gui="gtk")
+    # Runs in a background thread once the window exists.
+    webview.start(_start_window_tracking, gui="gtk")
     lock.close()
 
 

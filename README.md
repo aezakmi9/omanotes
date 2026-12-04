@@ -15,6 +15,7 @@ A small frameless desktop notes widget built with [pywebview](https://pywebview.
 - Tags: write `#work`, `#home` etc. anywhere in a note. Tags get theme colors; click one (in a note or in the tag row) to show only those notes, click again to show all
 - Search notes (Ctrl+F, Esc clears) and switch between all, open and done notes
 - Follows the current Omarchy theme colors, and switches live when you change themes
+- Remembers the window's position and size (Hyprland)
 - Notes are saved to `~/.local/share/omanotes/notes.json` (or `$XDG_DATA_HOME/omanotes/`), so they survive reinstalling or updating the plugin
 - A `notes.json` next to the app from older versions is copied there automatically on first run
 - Old `notes.txt` files (`date: content` per line) are imported automatically on first run
@@ -57,6 +58,16 @@ o.bind("SUPER + ALT + N", "Quick note", "python3 " .. omanotes .. " --quick-add"
 ```
 
 Both keys are free in a default Omarchy setup; check yours with `omarchy menu keybindings --print`.
+
+### Floating window
+
+omanotes is a small widget, so it's best as a floating window. Add this to `~/.config/hypr/autostart.lua` (or any file Hyprland loads):
+
+```lua
+o.window({ title = "^Focus Widget$" }, { float = true, size = { 360, 400 } })
+```
+
+Move it with `Super` + drag (or drag the header) and resize it with `Super` + right-drag. omanotes remembers where you left it and puts it back there next time, as long as that monitor is still connected.
 
 ### Command line
 
