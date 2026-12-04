@@ -29,7 +29,23 @@ Or on Arch / Omarchy, from the system packages:
 sudo pacman -S python-pywebview python-gobject webkit2gtk-4.1
 ```
 
-## Run
+## Install as an Omarchy plugin
+
+omanotes ships as an Omarchy bar widget. Install the Python requirements above, then:
+
+```sh
+omarchy plugin add https://github.com/aezakmi9/omanotes --enable
+```
+
+Click the notes icon in the bar to open the widget, and click it again to close it.
+
+To remove it:
+
+```sh
+omarchy plugin remove io.github.aezakmi9.omanotes
+```
+
+## Run without Omarchy
 
 ```sh
 python main.py
@@ -39,6 +55,8 @@ python main.py
 
 | File         | Purpose                                  |
 |--------------|------------------------------------------|
+| `manifest.json` | Omarchy plugin manifest               |
+| `BarWidget.qml` | Bar button that opens/closes the widget |
 | `main.py`    | Window setup and the Python API used by the UI |
 | `index.html` | Widget markup                            |
 | `app.js`     | UI logic, calls the Python API           |

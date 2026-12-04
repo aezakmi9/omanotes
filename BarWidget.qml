@@ -14,6 +14,15 @@ BarWidget {
     return "'" + String(value).replace(/'/g, "'\\''") + "'"
   }
 
+  function regexEscape(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  }
+
+  // Matches "python3 /path/main.py" or "/usr/bin/python /path/main.py".
+  // The "$" anchor keeps it from matching the shell that runs the toggle
+  // command, because that command line ends with a quote, not "main.py".
+  readonly property string appPattern: "python[0-9.]* " + regexEscape(appPath) + "$"
+
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -26,9 +35,7 @@ BarWidget {
 
     onPressed: function(mouseButton) {
       if (!root.bar) return
-      // -x matches the whole command line, so the shell running this line
-      // (whose command line also contains the path) is not killed.
-      root.bar.run("pkill -xf -- " + root.shellQuote("python3 " + root.appPath)
+      root.bar.run("pkill -f -- " + root.shellQuote(root.appPattern)
         + " || exec python3 " + root.shellQuote(root.appPath))
     }
   }
