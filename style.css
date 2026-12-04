@@ -1,7 +1,9 @@
 
 :root {
-    --bg: rgba(18, 21, 28, 0.62);
+    /* Background = theme background at --bg-alpha opacity (settings slider). */
     --bg-solid: rgb(18, 21, 28);
+    --bg-alpha: 62%;
+    --bg: color-mix(in srgb, var(--bg-solid) var(--bg-alpha), transparent);
     --surface: rgba(255, 255, 255, 0.05);
     --surface-hover: rgba(255, 255, 255, 0.09);
     --border: rgba(255, 255, 255, 0.10);
@@ -146,12 +148,85 @@ h2 {
 .filter button:hover { background: var(--surface-hover); color: var(--text); }
 .filter button.active { background: var(--accent); color: var(--on-accent); }
 
-/* Desktop-widget mode: no compositor blur behind layer surfaces. */
-.layer-mode .widget {
-    background:
-        radial-gradient(120% 60% at 0% 0%, color-mix(in srgb, var(--accent-strong) 12%, transparent), transparent 60%),
-        color-mix(in srgb, var(--bg-solid) 95%, transparent);
+/* Desktop-widget mode: no compositor blur behind layer surfaces, so default
+   to nearly solid. The opacity slider overrides this (inline style). */
+:root.layer-mode { --bg-alpha: 95%; }
+
+/* Settings panel (⚙) */
+button.close.gear { font-size: 14px; }
+button.close.gear:hover, button.close.gear.active { color: var(--accent); }
+
+.settings {
+    position: absolute;
+    top: 44px;
+    left: 14px;
+    right: 14px;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    background: color-mix(in srgb, var(--bg-solid) 97%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    animation: fade-in 0.15s ease-out;
 }
+
+.settings[hidden] { display: none; }
+
+.setting-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.setting-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+.setting-row .value { width: 34px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.settings button.reset { align-self: flex-end; margin-top: -6px; font-size: 11px; }
+
+.setting-title { font-size: 12px; color: var(--muted); }
+
+.theme-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 190px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+}
+
+button.theme {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    background: none;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    border-radius: 6px;
+}
+
+button.theme:hover { background: var(--surface-hover); }
+button.theme.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+button.theme.active::after { content: "✓"; margin-left: auto; color: var(--accent); }
+
+.swatch {
+    display: flex;
+    flex-shrink: 0;
+    width: 30px;
+    height: 14px;
+    border-radius: 4px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+}
+
+.swatch i { flex: 1; }
 
 /* Markdown in notes */
 .note p .line { display: block; }

@@ -14,7 +14,7 @@ A small frameless desktop notes widget built with [pywebview](https://pywebview.
 - Light formatting: `- [ ] task` checkboxes (click to tick), `- item` bullets, `**bold**`, `` `code` ``, and links that open in your browser
 - Tags: write `#work`, `#home` etc. anywhere in a note. Tags get theme colors; click one (in a note or in the tag row) to show only those notes, click again to show all
 - Search notes (Ctrl+F, Esc clears) and switch between all, open and done notes
-- Follows the current Omarchy theme colors, and switches live when you change themes
+- Follows the current Omarchy theme colors, and switches live when you change themes. Or pick any installed Omarchy theme for the widget alone, and set its background opacity, with the ⚙ button
 - Desktop-widget mode: sit on the desktop behind all windows, or stay above them all (needs `gtk-layer-shell`)
 - Remembers the window's position and size (Hyprland)
 - Notes are saved to `~/.local/share/omanotes/notes.json` (or `$XDG_DATA_HOME/omanotes/`), so they survive reinstalling or updating the plugin

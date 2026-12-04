@@ -564,8 +564,7 @@ function applyTheme(theme) {
     }
     const mix = (color, pct, other = "transparent") =>
         `color-mix(in srgb, ${color} ${pct}%, ${other})`;
-    root.setProperty("--bg", mix(bg, 62));
-    root.setProperty("--bg-solid", bg);
+    root.setProperty("--bg-solid", bg);  // --bg is derived from it in style.css
     root.setProperty("--surface", mix(fg, 5));
     root.setProperty("--surface-hover", mix(fg, 9));
     root.setProperty("--border", mix(fg, 10));
@@ -610,6 +609,88 @@ async function syncNotes() {
     } catch (e) {
         // Try again on the next tick.
     }
+}
+
+// --- Settings panel: opacity and widget-only theme -------------------------
+const settingsBtn = document.getElementById("settingsBtn");
+const settingsPanel = document.getElementById("settingsPanel");
+const opacityRange = document.getElementById("opacityRange");
+const opacityValue = document.getElementById("opacityValue");
+const opacityReset = document.getElementById("opacityReset");
+const themeList = document.getElementById("themeList");
+let pickedTheme = null;  // theme name, or null to follow Omarchy
+
+// null = the default for the mode (62% window, 95% desktop widget; style.css).
+function applyOpacity(value) {
+    const root = document.documentElement.style;
+    if (typeof value === "number") root.setProperty("--bg-alpha", `${Math.min(100, Math.max(30, value))}%`);
+    else root.removeProperty("--bg-alpha");
+    const shown = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--bg-alpha"), 10);
+    opacityRange.value = shown;
+    opacityValue.textContent = `${shown}%`;
+    opacityReset.hidden = typeof value !== "number";
+}
+
+function makeSwatch(colors) {
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    for (const key of ["background", "foreground", "accent"]) {
+        const part = document.createElement("i");
+        const color = colors[key];
+        if (typeof color === "string" && /^#[0-9a-f]{3,8}$/i.test(color)) part.style.background = color;
+        swatch.append(part);
+    }
+    return swatch;
+}
+
+async function drawThemeList() {
+    const themes = await api.list_themes();
+    const item = (name, label, colors) => {
+        const b = document.createElement("button");
+        b.className = "theme" + (name === pickedTheme ? " active" : "");
+        b.append(makeSwatch(colors), label);
+        b.addEventListener("click", async () => {
+            pickedTheme = name;
+            await api.set_setting("theme", name);
+            await syncTheme();
+            drawThemeList();
+        });
+        return b;
+    };
+    themeList.replaceChildren(
+        item(null, "Follow Omarchy", (await api.omarchy_colors()) || {}),
+        ...themes.map((t) => item(t.name, t.name, t)));
+}
+
+function toggleSettings(open = settingsPanel.hidden) {
+    settingsPanel.hidden = !open;
+    settingsBtn.classList.toggle("active", open);
+    if (open) {
+        applyOpacity(lastOpacity);
+        drawThemeList();
+    }
+}
+
+let lastOpacity = null;
+function setUpSettings() {
+    settingsBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleSettings(); });
+    settingsPanel.addEventListener("click", (e) => e.stopPropagation());
+    // Close when clicking anywhere else, or with Esc.
+    document.addEventListener("click", () => { if (!settingsPanel.hidden) toggleSettings(false); });
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !settingsPanel.hidden) toggleSettings(false);
+    });
+    opacityRange.addEventListener("input", () => {
+        lastOpacity = Number(opacityRange.value);
+        applyOpacity(lastOpacity);
+    });
+    // Save once the slider is let go, not on every step.
+    opacityRange.addEventListener("change", () => api.set_setting("opacity", lastOpacity));
+    opacityReset.addEventListener("click", () => {
+        lastOpacity = null;
+        applyOpacity(null);
+        api.set_setting("opacity", null);
+    });
 }
 
 // --- Desktop-widget mode: below / above other windows ----------------------
@@ -668,6 +749,11 @@ window.addEventListener("pywebviewready", async () => {
     setFilter(filterMode);
     showLayer(await api.get_layer());
     setUpLayerDrag();
+    const savedOpacity = await api.get_setting("opacity");
+    lastOpacity = typeof savedOpacity === "number" ? savedOpacity : null;
+    applyOpacity(lastOpacity);
+    pickedTheme = (await api.get_setting("theme")) || null;
+    setUpSettings();
     layerBtn.onclick = async () => showLayer(await api.toggle_layer());
     await syncTheme();
     await syncNotes();

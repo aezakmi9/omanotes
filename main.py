@@ -42,6 +42,12 @@ THEME_COLORS_FILE = os.path.join(
     os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
     "omarchy", "current", "theme", "colors.toml",
 )
+# Installed Omarchy themes, for the widget-only theme picker. A user theme
+# folder overrides a stock one with the same name.
+THEME_DIRS = [
+    os.path.join(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy", "themes"),
+    os.path.expanduser("~/.config/omarchy/themes"),
+]
 # Held by the open window for its whole life; see --toggle.
 LOCK_FILE = os.path.join(
     os.environ.get("XDG_RUNTIME_DIR") or DATA_DIR, "omanotes.lock",
@@ -82,6 +88,30 @@ def _load_legacy():
             date, content = line.split(": ", 1)
             notes.append(_new_note(_unescape(content), date=date))
     return notes
+
+
+def _theme_files():
+    """{theme name: path to its colors.toml}; later THEME_DIRS win."""
+    found = {}
+    for base in THEME_DIRS:
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(base, name, "colors.toml")
+            if os.path.isfile(path):
+                found[name] = path
+    return found
+
+
+def _read_colors(path):
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return {k: v for k, v in data.items() if isinstance(v, str)}
 
 
 class NotesApi:
@@ -273,18 +303,39 @@ class NotesApi:
             return self.notes
 
     def get_theme(self):
-        """Return the Omarchy theme palette, or None when there isn't one.
+        """Return the palette for the widget, or None when there isn't one:
+        the theme picked in the widget, or else the current Omarchy theme.
 
         "version" changes whenever the theme does, so the UI can poll cheaply.
         """
-        try:
-            version = os.stat(THEME_COLORS_FILE).st_mtime_ns
-            with open(THEME_COLORS_FILE, "rb") as f:
-                data = tomllib.load(f)
-        except (OSError, tomllib.TOMLDecodeError):
+        picked = self.get_setting("theme")
+        path = _theme_files().get(picked) if picked else None
+        path = path or THEME_COLORS_FILE
+        colors = _read_colors(path)
+        if colors is None:
             return None
-        colors = {k: v for k, v in data.items() if isinstance(v, str)}
-        return {"version": version, "colors": colors}
+        try:
+            version = f"{picked or ''}:{os.stat(path).st_mtime_ns}"
+        except OSError:
+            return None
+        return {"version": version, "colors": colors, "name": picked}
+
+    def omarchy_colors(self):
+        """The current Omarchy theme's colors (for the "Follow Omarchy" swatch)."""
+        return _read_colors(THEME_COLORS_FILE)
+
+    def list_themes(self):
+        """Installed Omarchy themes with a few colors for swatches."""
+        themes = []
+        for name, path in sorted(_theme_files().items()):
+            colors = _read_colors(path) or {}
+            themes.append({
+                "name": name,
+                "background": colors.get("background"),
+                "foreground": colors.get("foreground"),
+                "accent": colors.get("accent"),
+            })
+        return themes
 
     def open_url(self, url):
         """Open a link from a note in the default browser (http/https only)."""

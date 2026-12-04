@@ -13,10 +13,22 @@
             <div class="header-right">
                 <span class="count" id="noteCount"></span>
                 <button class="link" id="clearDone" hidden>clear done</button>
+                <button class="close gear" id="settingsBtn" title="Opacity and theme">⚙</button>
                 <button class="close layer" id="layerBtn" hidden></button>
                 <button class="close" id="closeBtn" title="Close">&times;</button>
             </div>
         </header>
+
+        <div class="settings" id="settingsPanel" hidden>
+            <label class="setting-row">
+                <span>Opacity</span>
+                <input type="range" id="opacityRange" min="30" max="100" step="1">
+                <span class="value" id="opacityValue"></span>
+            </label>
+            <button class="link reset" id="opacityReset">default</button>
+            <div class="setting-title">Theme</div>
+            <div class="theme-list" id="themeList"></div>
+        </div>
 
         <div class="toolbar">
             <input type="search" id="search" placeholder="Search  (Ctrl+F)" autocomplete="off" spellcheck="false">
