@@ -27,6 +27,11 @@ REMINDER_SNOOZE_MINUTES = 10
 WINDOW_STATE_FILE = os.path.join(DATA_DIR, "window.json")
 WINDOW_SIZE = (360, 400)
 WINDOW_MIN_SIZE = (300, 320)
+# Small UI preferences (e.g. the all/open/done filter). The page can't use
+# localStorage: pywebview's WebKit window doesn't provide it.
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+# Desktop-widget mode: which layer (below/above other windows) and where.
+LAYER_STATE_FILE = os.path.join(DATA_DIR, "layer.json")
 # Window title and Wayland app id (Hyprland "class"), for window rules.
 APP_ID = "omanotes"
 # Older versions kept notes next to the app.
@@ -82,8 +87,55 @@ def _load_legacy():
 class NotesApi:
     """Notes storage. Its public methods are also the API the page calls."""
 
-    def __init__(self):
+    def __init__(self, layer=None):
         self.notes = self._load()
+        self._layer = layer  # DesktopLayer in desktop-widget mode, else None
+
+    # --- UI settings ---
+    def _read_settings(self):
+        try:
+            with open(SETTINGS_FILE) as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def get_setting(self, key):
+        return self._read_settings().get(key)
+
+    def set_setting(self, key, value):
+        if not isinstance(key, str) or not isinstance(value, (str, int, float, bool, type(None))):
+            return
+        data = self._read_settings()
+        data[key] = value
+        os.makedirs(DATA_DIR, exist_ok=True)
+        tmp = SETTINGS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, SETTINGS_FILE)
+
+    # --- desktop-widget mode (None in normal window mode) ---
+    def _active_layer(self):
+        # .window is only set once the window really became a layer surface.
+        return self._layer if self._layer and self._layer.window else None
+
+    def get_layer(self):
+        layer = self._active_layer()
+        return layer.mode if layer else None
+
+    def toggle_layer(self):
+        layer = self._active_layer()
+        return layer.toggle() if layer else None
+
+    def move_by(self, dx, dy):
+        layer = self._active_layer()
+        if layer:
+            layer.move_by(dx, dy)
+
+    def end_move(self):
+        layer = self._active_layer()
+        if layer:
+            layer.save()
 
     # --- storage ---
     def _load(self):
@@ -456,6 +508,179 @@ def _start_window_tracking():
     threading.Thread(target=_track_window, args=(threading.Event(),), daemon=True).start()
 
 
+# --- Desktop-widget mode (layer shell) --------------------------------------
+# With gtk-layer-shell the window becomes a layer surface, like the bar or the
+# wallpaper: on the "bottom" layer it sits on the desktop behind every window,
+# on the "top" layer it stays above them all. Hyprland window rules and moves
+# don't apply to layer surfaces, so position is kept here instead.
+
+class DesktopLayer:
+    MODES = ("bottom", "top")
+
+    def __init__(self, start_mode=None):
+        import gi
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell
+        self.L = GtkLayerShell
+        self.window = None
+        state = {}
+        try:
+            with open(LAYER_STATE_FILE) as f:
+                state = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            pass
+        if not isinstance(state, dict):
+            state = {}
+        self.mode = start_mode or (state.get("layer") if state.get("layer") in self.MODES else "bottom")
+        self.x, self.y = state.get("x"), state.get("y")
+        self.size = WINDOW_SIZE
+
+    @staticmethod
+    def available():
+        try:
+            import gi
+            gi.require_version("Gtk", "3.0")
+            gi.require_version("GtkLayerShell", "0.1")
+            from gi.repository import GtkLayerShell  # noqa: F401
+            return True
+        except (ImportError, ValueError):
+            return False
+
+    def _monitor_size(self):
+        from gi.repository import Gdk
+        display = Gdk.Display.get_default()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        g = monitor.get_geometry()
+        return g.width, g.height
+
+    def _clamp(self, x, y):
+        """Keep the widget fully on screen. Margins count from the edge of the
+        area other layer surfaces (the bar) leave free, so subtract that."""
+        mw, mh = self._monitor_size()
+        w, h = self.size
+        left = top = right = bottom = 0
+        for m in _hypr_json("monitors") or []:
+            if m.get("focused") and len(m.get("reserved") or []) == 4:
+                left, top, right, bottom = m["reserved"]
+        return (max(0, min(int(x), mw - left - right - w)),
+                max(0, min(int(y), mh - top - bottom - h)))
+
+    def setup(self, window):
+        """Turn the GTK window into a layer surface. Must run before it is shown.
+        Returns False (leave it a normal window) if the compositor can't."""
+        L = self.L
+        if not L.is_supported():
+            return False
+        self.window = window
+        L.init_for_window(window)
+        L.set_namespace(window, APP_ID)
+        # A layer surface takes its size from the size request, which pywebview
+        # set to the minimum size.
+        window.set_size_request(*self.size)
+        L.set_layer(window, self._layer_value())
+        # Typing in notes needs the keyboard, but only after a click.
+        L.set_keyboard_mode(window, L.KeyboardMode.ON_DEMAND)
+        L.set_anchor(window, L.Edge.TOP, True)
+        L.set_anchor(window, L.Edge.LEFT, True)
+        if not isinstance(self.x, int) or not isinstance(self.y, int):
+            mw, mh = self._monitor_size()  # default: top-right corner
+            self.x, self.y = mw - self.size[0] - 30, int(mh * 0.03)
+        self.x, self.y = self._clamp(self.x, self.y)
+        self._apply_margins()
+        # `main.py --toggle-layer` sends SIGUSR2.
+        from gi.repository import GLib
+        try:
+            from gi.repository import GLibUnix
+            GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self._on_toggle_signal)
+        except ImportError:  # older GLib
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self._on_toggle_signal)
+        return True
+
+    def _layer_value(self):
+        return self.L.Layer.TOP if self.mode == "top" else self.L.Layer.BOTTOM
+
+    def _apply_margins(self):
+        self.L.set_margin(self.window, self.L.Edge.LEFT, self.x)
+        self.L.set_margin(self.window, self.L.Edge.TOP, self.y)
+
+    def _on_main(self, fn):
+        """Run fn on the GTK main thread and wait for it (the page's API calls
+        arrive on other threads)."""
+        from gi.repository import GLib
+        done = threading.Event()
+        result = []
+
+        def run():
+            result.append(fn())
+            done.set()
+            return False
+        GLib.idle_add(run)
+        done.wait(2)
+        return result[0] if result else None
+
+    def _on_toggle_signal(self):
+        self._set_mode("top" if self.mode == "bottom" else "bottom")
+        return True  # keep the handler
+
+    def _set_mode(self, mode):
+        self.mode = mode
+        self.L.set_layer(self.window, self._layer_value())
+        if mode == "top":
+            self.window.present()
+        self.save()
+        return mode
+
+    def toggle(self):
+        if not self.window:
+            return self.mode
+        return self._on_main(lambda: self._set_mode("top" if self.mode == "bottom" else "bottom"))
+
+    def move_by(self, dx, dy):
+        if not self.window:
+            return
+
+        def move():
+            self.x, self.y = self._clamp(self.x + int(dx), self.y + int(dy))
+            self._apply_margins()
+        self._on_main(move)
+
+    def save(self):
+        tmp = LAYER_STATE_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"layer": self.mode, "x": self.x, "y": self.y}, f)
+        os.replace(tmp, LAYER_STATE_FILE)
+
+
+def _install_layer_hook(layer):
+    """Make pywebview's GTK window a layer surface just before it is shown.
+    Returns False if this pywebview version doesn't look like we expect."""
+    try:
+        from webview.platforms import gtk as webview_gtk
+        original_show = webview_gtk.BrowserView.show
+    except (ImportError, AttributeError):
+        return False
+
+    def show(view):
+        if not layer.setup(view.window):
+            print("omanotes: compositor has no layer shell; using a normal window", file=sys.stderr)
+            # Fall back to the normal window's Hyprland position tracking.
+            threading.Thread(target=_start_window_tracking, daemon=True).start()
+        original_show(view)
+    webview_gtk.BrowserView.show = show
+    return True
+
+
+def _signal_open_window(sig):
+    """Send a signal to the open window. Returns True if there was one."""
+    try:
+        with open(LOCK_FILE) as f:
+            pid = int(f.read().strip())
+        os.kill(pid, sig)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def _take_window_lock():
     """Return the lock file if this process may open the window, else None.
 
@@ -478,16 +703,7 @@ def _take_window_lock():
 
 def _close_open_window():
     """Ask the open window to quit. Returns True if there was one."""
-    try:
-        with open(LOCK_FILE) as f:
-            pid = int(f.read().strip())
-    except (OSError, ValueError):
-        return False
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return False
-    return True
+    return _signal_open_window(signal.SIGTERM)
 
 
 def _quick_add():
@@ -513,11 +729,16 @@ def main():
                         help="ask for a note with the Omarchy prompt and add it")
     action.add_argument("--toggle", action="store_true",
                         help="close the window if it is open, otherwise open it")
+    action.add_argument("--toggle-layer", action="store_true",
+                        help="desktop-widget mode: switch between below and above "
+                             "other windows (opens it on top if it isn't open)")
     action.add_argument("--check-reminders", action="store_true",
                         help="send notifications for reminders that are due")
     action.add_argument("--done", metavar="ID", help="mark a note done")
     action.add_argument("--snooze", metavar="ID",
                         help=f"remind about a note again in {REMINDER_SNOOZE_MINUTES} minutes")
+    parser.add_argument("--window", action="store_true",
+                        help="use a normal window, not desktop-widget mode")
     args = parser.parse_args()
 
     if args.check_reminders:
@@ -544,6 +765,8 @@ def main():
         # The window is already open.
         if args.toggle:
             _close_open_window()
+        elif args.toggle_layer:
+            _signal_open_window(signal.SIGUSR2)
         return
 
     # GTK takes the Wayland app id from the program name, which would otherwise
@@ -551,11 +774,21 @@ def main():
     from gi.repository import GLib
     GLib.set_prgname(APP_ID)
 
+    # SIGUSR2 (--toggle-layer) would otherwise kill a normal window; desktop
+    # mode installs its own handler for it.
+    signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+
     import webview
+    layer = None
+    if not args.window and DesktopLayer.available():
+        layer = DesktopLayer(start_mode="top" if args.toggle_layer else None)
+        if not _install_layer_hook(layer):
+            layer = None
+
     webview.create_window(
         title=APP_ID,
         url="index.html",
-        js_api=NotesApi(),
+        js_api=NotesApi(layer),
         width=WINDOW_SIZE[0],
         height=WINDOW_SIZE[1],
         min_size=WINDOW_MIN_SIZE,
@@ -565,8 +798,14 @@ def main():
         transparent=True,
     )
 
-    # Runs in a background thread once the window exists.
-    webview.start(_start_window_tracking, gui="gtk")
+    # Hyprland window tracking only applies to a normal window; a layer
+    # surface keeps its own position (see DesktopLayer).
+    if layer:
+        webview.start(gui="gtk")
+        if layer.window:
+            layer.save()
+    else:
+        webview.start(_start_window_tracking, gui="gtk")
     lock.close()
 
 

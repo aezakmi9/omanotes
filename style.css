@@ -1,6 +1,7 @@
 
 :root {
     --bg: rgba(18, 21, 28, 0.62);
+    --bg-solid: rgb(18, 21, 28);
     --surface: rgba(255, 255, 255, 0.05);
     --surface-hover: rgba(255, 255, 255, 0.09);
     --border: rgba(255, 255, 255, 0.10);
@@ -66,6 +67,9 @@ button.close {
     line-height: 1;
 }
 
+button.close.layer { font-size: 15px; }
+button.close.layer:hover { color: var(--accent); }
+
 button.close:hover {
     background: none;
     color: var(--danger);
@@ -81,6 +85,10 @@ button.close:hover {
 
 h2 {
     margin: 0;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 15px;
     font-weight: 600;
     letter-spacing: -0.01em;
@@ -137,6 +145,13 @@ h2 {
 
 .filter button:hover { background: var(--surface-hover); color: var(--text); }
 .filter button.active { background: var(--accent); color: var(--on-accent); }
+
+/* Desktop-widget mode: no compositor blur behind layer surfaces. */
+.layer-mode .widget {
+    background:
+        radial-gradient(120% 60% at 0% 0%, color-mix(in srgb, var(--accent-strong) 12%, transparent), transparent 60%),
+        color-mix(in srgb, var(--bg-solid) 95%, transparent);
+}
 
 /* Markdown in notes */
 .note p .line { display: block; }
@@ -479,6 +494,8 @@ button.trash:hover {
 }
 
 .header-right {
+    flex-shrink: 0;
+    white-space: nowrap;
     display: flex;
     align-items: baseline;
     gap: 10px;

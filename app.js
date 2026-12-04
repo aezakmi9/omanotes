@@ -8,7 +8,8 @@ const filterGroup = document.getElementById("filter");
 let api = null;
 let lastCount = 0;
 let allNotes = [];
-let filterMode = localStorage.getItem("omanotes.filter") || "all";
+// Saved through Python (see setFilter): there is no localStorage in the app window.
+let filterMode = "all";
 let activeTag = "";  // lowercase, without "#"; "" means no tag filter
 const tagBar = document.getElementById("tagBar");
 
@@ -317,7 +318,7 @@ document.addEventListener("keydown", (e) => {
 
 function setFilter(mode) {
     filterMode = ["all", "open", "done"].includes(mode) ? mode : "all";
-    localStorage.setItem("omanotes.filter", filterMode);
+    if (api) api.set_setting("filter", filterMode);
     for (const b of filterGroup.querySelectorAll("button")) {
         b.classList.toggle("active", b.dataset.filter === filterMode);
     }
@@ -544,7 +545,7 @@ document.addEventListener("keydown", (e) => {
 
 // --- Omarchy theme -------------------------------------------------------
 const THEME_VARS = ["--bg", "--surface", "--surface-hover", "--border", "--text",
-    "--muted", "--accent", "--accent-strong", "--danger", "--on-accent",
+    "--muted", "--accent", "--accent-strong", "--danger", "--on-accent", "--bg-solid",
     "--tag-0", "--tag-1", "--tag-2", "--tag-3", "--tag-4", "--tag-5"];
 let themeVersion = null;
 
@@ -564,6 +565,7 @@ function applyTheme(theme) {
     const mix = (color, pct, other = "transparent") =>
         `color-mix(in srgb, ${color} ${pct}%, ${other})`;
     root.setProperty("--bg", mix(bg, 62));
+    root.setProperty("--bg-solid", bg);
     root.setProperty("--surface", mix(fg, 5));
     root.setProperty("--surface-hover", mix(fg, 9));
     root.setProperty("--border", mix(fg, 10));
@@ -610,11 +612,70 @@ async function syncNotes() {
     }
 }
 
+// --- Desktop-widget mode: below / above other windows ----------------------
+const layerBtn = document.getElementById("layerBtn");
+let layerMode = null;  // "bottom", "top", or null for a normal window
+
+function showLayer(mode) {
+    layerMode = mode;
+    layerBtn.hidden = !mode;
+    // Hyprland blurs what's behind a window, not behind a layer surface, so the
+    // see-through background needs to be nearly solid in desktop-widget mode.
+    document.documentElement.classList.toggle("layer-mode", Boolean(mode));
+    if (!mode) return;
+    layerBtn.textContent = mode === "bottom" ? "↑" : "↓";
+    layerBtn.title = mode === "bottom"
+        ? "Show above other windows"
+        : "Hide below other windows, on the desktop";
+}
+
+// A layer surface can't be moved by the window manager, so the header drags
+// it. clientX/Y are relative to the widget, which moves with the pointer: each
+// step moves it by how far the pointer is from where the drag started.
+function setUpLayerDrag() {
+    const header = document.querySelector(".header");
+    header.addEventListener("mousedown", (e) => {
+        if (!layerMode || e.button !== 0 || e.target.closest("button")) return;
+        e.preventDefault();
+        const startX = e.clientX, startY = e.clientY;
+        let latest = null, busy = false, moved = false;
+
+        const step = async () => {
+            if (busy || !latest) return;
+            const dx = latest.clientX - startX, dy = latest.clientY - startY;
+            latest = null;
+            if (!dx && !dy) return;
+            busy = true;
+            moved = true;
+            await api.move_by(dx, dy);
+            busy = false;
+            requestAnimationFrame(step);  // catch up with the newest position
+        };
+        const onMove = (ev) => { latest = ev; step(); };
+        const onUp = () => {
+            window.removeEventListener("mousemove", onMove);
+            window.removeEventListener("mouseup", onUp);
+            if (moved) api.end_move();
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+    });
+}
+
 window.addEventListener("pywebviewready", async () => {
     api = window.pywebview.api;
+    filterMode = (await api.get_setting("filter")) || "all";
+    setFilter(filterMode);
+    showLayer(await api.get_layer());
+    setUpLayerDrag();
+    layerBtn.onclick = async () => showLayer(await api.toggle_layer());
     await syncTheme();
     await syncNotes();
-    setInterval(() => { syncTheme(); syncNotes(); }, 2000);
+    setInterval(async () => {
+        syncTheme();
+        syncNotes();
+        if (layerMode) showLayer(await api.get_layer());
+    }, 2000);
 
     const addNote = async () => {
         const text = input.value.trim();

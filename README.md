@@ -15,6 +15,7 @@ A small frameless desktop notes widget built with [pywebview](https://pywebview.
 - Tags: write `#work`, `#home` etc. anywhere in a note. Tags get theme colors; click one (in a note or in the tag row) to show only those notes, click again to show all
 - Search notes (Ctrl+F, Esc clears) and switch between all, open and done notes
 - Follows the current Omarchy theme colors, and switches live when you change themes
+- Desktop-widget mode: sit on the desktop behind all windows, or stay above them all (needs `gtk-layer-shell`)
 - Remembers the window's position and size (Hyprland)
 - Notes are saved to `~/.local/share/omanotes/notes.json` (or `$XDG_DATA_HOME/omanotes/`), so they survive reinstalling or updating the plugin
 - A `notes.json` next to the app from older versions is copied there automatically on first run
@@ -59,6 +60,21 @@ o.bind("SUPER + ALT + N", "Quick note", "python3 " .. omanotes .. " --quick-add"
 
 Both keys are free in a default Omarchy setup; check yours with `omarchy menu keybindings --print`.
 
+### Desktop-widget mode
+
+With [gtk-layer-shell](https://github.com/wmww/gtk-layer-shell) installed, omanotes runs as a desktop widget instead of a normal window (the same mechanism as the bar and the wallpaper):
+
+- **below**: it sits on the desktop, behind every window, visible wherever no window covers it
+- **above**: it stays on top of every window
+
+Switch with the ↑ / ↓ button in its header, by middle-clicking the bar icon, or with `python3 main.py --toggle-layer` (handy as a keybinding: `o.bind("SUPER + SHIFT + ALT + N", "Notes above/below", "python3 " .. omanotes .. " --toggle-layer")`). Drag the header to move it; it remembers the layer and position.
+
+```sh
+sudo pacman -S gtk-layer-shell     # Arch / Omarchy
+```
+
+Without it, or with `python3 main.py --window`, omanotes is a normal window (see below).
+
 ### Floating window
 
 omanotes is a small widget, so it's best as a floating window. Add this to `~/.config/hypr/autostart.lua` (or any file Hyprland loads):
@@ -74,6 +90,8 @@ Move it with `Super` + drag (or drag the header) and resize it with `Super` + ri
 ```sh
 python3 main.py              # open the window (does nothing if it's already open)
 python3 main.py --toggle     # open the window, or close it if it's open
+python3 main.py --toggle-layer  # desktop-widget mode: switch below / above other windows
+python3 main.py --window     # normal window, even if gtk-layer-shell is installed
 python3 main.py --quick-add  # ask for a note with the Omarchy prompt
 python3 main.py --add "Buy milk"
 ```

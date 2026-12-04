@@ -109,12 +109,15 @@ BarWidget {
     tooltipText: (root.openCount === 0
       ? "omanotes: no open notes"
       : "omanotes: " + root.openCount + " open · " + root.tooltipLine(root.firstOpen))
-      + "\nRight-click to add a note"
+      + "\nRight-click to add a note · middle-click to bring above / send below"
 
     onPressed: function(mouseButton) {
       if (!root.bar) return
       // Right-click: quick add with Omarchy's prompt, without opening the window.
-      root.runApp(mouseButton === Qt.RightButton ? "--quick-add" : "--toggle")
+      // Middle-click: desktop-widget mode, switch between below/above windows.
+      root.runApp(mouseButton === Qt.RightButton ? "--quick-add"
+        : mouseButton === Qt.MiddleButton ? "--toggle-layer"
+        : "--toggle")
     }
   }
 }
