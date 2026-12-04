@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.aezakmi9.omanotes",
+  "name": "omanotes",
+  "version": "1.0.0",
+  "author": "danielUlyanov",
+  "license": "MIT",
+  "description": "A small frameless desktop notes widget. Click the bar icon to open or close it.",
+  "homepage": "https://github.com/aezakmi9/omanotes",
+  "repository": "https://github.com/aezakmi9/omanotes",
+  "keywords": ["notes", "todo", "widget"],
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "omanotes",
+    "description": "Open or close the omanotes widget",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
