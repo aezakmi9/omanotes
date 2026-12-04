@@ -64,7 +64,7 @@ Both keys are free in a default Omarchy setup; check yours with `omarchy menu ke
 omanotes is a small widget, so it's best as a floating window. Add this to `~/.config/hypr/autostart.lua` (or any file Hyprland loads):
 
 ```lua
-o.window({ title = "^Focus Widget$" }, { float = true, size = { 360, 400 } })
+o.window({ class = "^omanotes$" }, { float = true, size = { 360, 400 } })
 ```
 
 Move it with `Super` + drag (or drag the header) and resize it with `Super` + right-drag. omanotes remembers where you left it and puts it back there next time, as long as that monitor is still connected.

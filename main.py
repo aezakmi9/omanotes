@@ -27,6 +27,8 @@ REMINDER_SNOOZE_MINUTES = 10
 WINDOW_STATE_FILE = os.path.join(DATA_DIR, "window.json")
 WINDOW_SIZE = (360, 400)
 WINDOW_MIN_SIZE = (300, 320)
+# Window title and Wayland app id (Hyprland "class"), for window rules.
+APP_ID = "omanotes"
 # Older versions kept notes next to the app.
 OLD_NOTES_FILE = os.path.join(BASE_DIR, "notes.json")
 LEGACY_NOTES_FILE = os.path.join(BASE_DIR, "notes.txt")
@@ -77,22 +79,11 @@ def _load_legacy():
     return notes
 
 
-class Counter:
+class NotesApi:
+    """Notes storage. Its public methods are also the API the page calls."""
+
     def __init__(self):
-        self.count = 0
         self.notes = self._load()
-
-    # --- counter (unused by UI, kept as-is) ---
-    def get_count(self):
-        return self.count
-
-    def add(self):
-        self.count += 1
-        return self.count
-
-    def reset(self):
-        self.count = 0
-        return self.count
 
     # --- storage ---
     def _load(self):
@@ -510,7 +501,7 @@ def _quick_add():
         sys.exit("omanotes: --quick-add needs Omarchy (omarchy-menu-input)")
     text = result.stdout.strip()
     if result.returncode == 0 and text:  # non-zero means the prompt was cancelled
-        Counter().add_note(text)
+        NotesApi().add_note(text)
 
 
 def main():
@@ -530,19 +521,19 @@ def main():
     args = parser.parse_args()
 
     if args.check_reminders:
-        Counter().check_reminders()
+        NotesApi().check_reminders()
         return
     if args.done:
-        Counter().mark_done(args.done)
+        NotesApi().mark_done(args.done)
         return
     if args.snooze:
-        Counter().snooze(args.snooze)
+        NotesApi().snooze(args.snooze)
         return
 
     if args.add is not None:
         if not args.add.strip():
             parser.error("--add needs some text")
-        Counter().add_note(args.add)
+        NotesApi().add_note(args.add)
         return
     if args.quick_add:
         _quick_add()
@@ -555,11 +546,16 @@ def main():
             _close_open_window()
         return
 
+    # GTK takes the Wayland app id from the program name, which would otherwise
+    # be "main.py". Must happen before GTK starts.
+    from gi.repository import GLib
+    GLib.set_prgname(APP_ID)
+
     import webview
     webview.create_window(
-        title="Focus Widget",
+        title=APP_ID,
         url="index.html",
-        js_api=Counter(),
+        js_api=NotesApi(),
         width=WINDOW_SIZE[0],
         height=WINDOW_SIZE[1],
         min_size=WINDOW_MIN_SIZE,
