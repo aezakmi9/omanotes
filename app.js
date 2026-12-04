@@ -120,8 +120,56 @@ function renderNotes(notes) {
     lastCount = notes.length;
 }
 
+// --- Omarchy theme -------------------------------------------------------
+const THEME_VARS = ["--bg", "--surface", "--surface-hover", "--border", "--text",
+    "--muted", "--accent", "--accent-strong", "--danger", "--on-accent"];
+let themeVersion = null;
+
+function applyTheme(theme) {
+    const root = document.documentElement.style;
+    const c = (theme && theme.colors) || {};
+    const hex = (v) => (typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test(v) ? v : null);
+    const bg = hex(c.background);
+    const fg = hex(c.foreground);
+    const accent = hex(c.accent);
+
+    if (!bg || !fg || !accent) {
+        // No usable theme: fall back to the defaults in style.css.
+        THEME_VARS.forEach((name) => root.removeProperty(name));
+        return;
+    }
+    const mix = (color, pct, other = "transparent") =>
+        `color-mix(in srgb, ${color} ${pct}%, ${other})`;
+    root.setProperty("--bg", mix(bg, 62));
+    root.setProperty("--surface", mix(fg, 5));
+    root.setProperty("--surface-hover", mix(fg, 9));
+    root.setProperty("--border", mix(fg, 10));
+    root.setProperty("--text", fg);
+    // Not light_foreground: some themes make it as bright as the text, or brighter.
+    root.setProperty("--muted", mix(fg, 60, bg));
+    root.setProperty("--accent", accent);
+    root.setProperty("--accent-strong", accent);
+    root.setProperty("--danger", hex(c.red) || hex(c.urgent) || "#f87171");
+    root.setProperty("--on-accent", bg);
+}
+
+async function syncTheme() {
+    try {
+        const theme = await api.get_theme();
+        const version = theme ? theme.version : null;
+        if (version !== themeVersion) {
+            themeVersion = version;
+            applyTheme(theme);
+        }
+    } catch (e) {
+        // Keep the current colors if the check fails.
+    }
+}
+
 window.addEventListener("pywebviewready", async () => {
     api = window.pywebview.api;
+    await syncTheme();
+    setInterval(syncTheme, 2000);
     renderNotes(await api.show_notes());
 
     const addNote = async () => {

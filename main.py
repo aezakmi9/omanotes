@@ -3,6 +3,7 @@ import datetime
 import json
 import os
 import shutil
+import tomllib
 import uuid
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -14,6 +15,11 @@ NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
 # Older versions kept notes next to the app.
 OLD_NOTES_FILE = os.path.join(BASE_DIR, "notes.json")
 LEGACY_NOTES_FILE = os.path.join(BASE_DIR, "notes.txt")
+# The active Omarchy theme; the shell reads its palette from the same file.
+THEME_COLORS_FILE = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "omarchy", "current", "theme", "colors.toml",
+)
 
 
 def _unescape(text):
@@ -124,6 +130,20 @@ class Counter:
         self.notes = [n for n in self.notes if n["id"] != note_id]
         self._save()
         return self.notes
+
+    def get_theme(self):
+        """Return the Omarchy theme palette, or None when there isn't one.
+
+        "version" changes whenever the theme does, so the UI can poll cheaply.
+        """
+        try:
+            version = os.stat(THEME_COLORS_FILE).st_mtime_ns
+            with open(THEME_COLORS_FILE, "rb") as f:
+                data = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+        colors = {k: v for k, v in data.items() if isinstance(v, str)}
+        return {"version": version, "colors": colors}
 
     def close(self):
         webview.windows[0].destroy()
