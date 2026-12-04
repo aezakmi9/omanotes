@@ -282,6 +282,65 @@ button.pin:hover { color: var(--accent); background: var(--surface-hover); }
 .note.pinned button.pin { opacity: 1; color: var(--accent); }
 .note.pinned button.pin svg { fill: currentColor; }
 
+button.bell {
+    display: flex;
+    padding: 3px;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 6px;
+    opacity: 0;
+    transition: opacity 0.15s, color 0.15s, background 0.15s;
+}
+
+.note:hover button.bell { opacity: 1; }
+button.bell:hover { color: var(--accent); background: var(--surface-hover); }
+button.bell.set { color: var(--accent); }
+
+.note .reminder {
+    margin-left: 6px;
+    font-size: 11px;
+    color: var(--accent);
+    white-space: nowrap;
+}
+
+.note .reminder.overdue { color: var(--danger); }
+.note.done .reminder { color: var(--muted); }
+
+.remind-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    cursor: default;
+}
+
+.remind-row input {
+    flex: 1 1 100%;
+    padding: 4px 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    color-scheme: dark light;
+    font: inherit;
+    font-size: 12px;
+}
+
+.remind-row input:focus { outline: none; border-color: var(--accent-strong); }
+
+button.chip {
+    padding: 3px 8px;
+    background: var(--surface-hover);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 500;
+    border-radius: 6px;
+}
+
+button.chip:hover { background: var(--accent); color: var(--on-accent); }
+button.chip.clear { color: var(--danger); background: none; }
+button.chip.clear:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+
 button.trash {
     display: flex;
     padding: 3px;

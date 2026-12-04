@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -16,6 +17,9 @@ DATA_DIR = os.path.join(
     "omanotes",
 )
 NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
+# Held while changing notes: the window, the bar and reminders all write them.
+NOTES_LOCK = os.path.join(DATA_DIR, "notes.lock")
+REMINDER_SNOOZE_MINUTES = 10
 # Older versions kept notes next to the app.
 OLD_NOTES_FILE = os.path.join(BASE_DIR, "notes.json")
 LEGACY_NOTES_FILE = os.path.join(BASE_DIR, "notes.txt")
@@ -114,6 +118,15 @@ class Counter:
         if isinstance(notes, list):
             self.notes = notes
 
+    @contextlib.contextmanager
+    def _locked(self):
+        """Take the notes lock and re-read the file for a read-modify-write."""
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(NOTES_LOCK, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self._refresh()
+            yield
+
     def _find(self, note_id):
         return next((n for n in self.notes if n["id"] == note_id), None)
 
@@ -130,55 +143,55 @@ class Counter:
             return None
 
     def add_note(self, note):
-        self._refresh()
-        note = (note or "").strip()
-        if not note:
+        with self._locked():
+            note = (note or "").strip()
+            if not note:
+                return self.notes
+            self.notes.append(_new_note(note))
+            self._save()
             return self.notes
-        self.notes.append(_new_note(note))
-        self._save()
-        return self.notes
 
     def toggle_note(self, note_id):
-        self._refresh()
-        n = self._find(note_id)
-        if n:
-            n["done"] = not n.get("done", False)
-            self._save()
-        return self.notes
+        with self._locked():
+            n = self._find(note_id)
+            if n:
+                n["done"] = not n.get("done", False)
+                self._save()
+            return self.notes
 
     def edit_note(self, note_id, content):
-        self._refresh()
-        content = (content or "").strip()
-        n = self._find(note_id)
-        if n and content:
-            n["Content"] = content
-            self._save()
-        return self.notes
+        with self._locked():
+            content = (content or "").strip()
+            n = self._find(note_id)
+            if n and content:
+                n["Content"] = content
+                self._save()
+            return self.notes
 
     def pin_note(self, note_id):
-        self._refresh()
-        n = self._find(note_id)
-        if n:
-            n["pinned"] = not n.get("pinned", False)
-            self._save()
-        return self.notes
+        with self._locked():
+            n = self._find(note_id)
+            if n:
+                n["pinned"] = not n.get("pinned", False)
+                self._save()
+            return self.notes
 
     def reorder_notes(self, ids):
         """Save a new order. Notes missing from `ids` (e.g. one just added
         from the bar) keep their relative order at the end."""
-        self._refresh()
-        if not isinstance(ids, list):
+        with self._locked():
+            if not isinstance(ids, list):
+                return self.notes
+            rank = {note_id: i for i, note_id in enumerate(ids)}
+            self.notes.sort(key=lambda n: rank.get(n["id"], len(rank)))
+            self._save()
             return self.notes
-        rank = {note_id: i for i, note_id in enumerate(ids)}
-        self.notes.sort(key=lambda n: rank.get(n["id"], len(rank)))
-        self._save()
-        return self.notes
 
     def delete_note(self, note_id):
-        self._refresh()
-        self.notes = [n for n in self.notes if n["id"] != note_id]
-        self._save()
-        return self.notes
+        with self._locked():
+            self.notes = [n for n in self.notes if n["id"] != note_id]
+            self._save()
+            return self.notes
 
     def get_theme(self):
         """Return the Omarchy theme palette, or None when there isn't one.
@@ -199,10 +212,92 @@ class Counter:
         webview.windows[0].destroy()
 
     def clear_done(self):
-        self._refresh()
-        self.notes = [n for n in self.notes if not n.get("done")]
-        self._save()
-        return self.notes
+        with self._locked():
+            self.notes = [n for n in self.notes if not n.get("done")]
+            self._save()
+            return self.notes
+
+    # --- reminders ---
+    def set_reminder(self, note_id, when):
+        """Set a reminder ("YYYY-MM-DDTHH:MM", local time), or clear it with ""."""
+        when = (when or "").strip()
+        if when:
+            try:
+                when = datetime.datetime.fromisoformat(when).isoformat(timespec="minutes")
+            except ValueError:
+                return self.notes
+        with self._locked():
+            n = self._find(note_id)
+            if n:
+                if when:
+                    n["remind_at"] = when
+                    n["reminded"] = False
+                else:
+                    n.pop("remind_at", None)
+                    n.pop("reminded", None)
+                self._save()
+            return self.notes
+
+    def mark_done(self, note_id):
+        with self._locked():
+            n = self._find(note_id)
+            if n and not n.get("done"):
+                n["done"] = True
+                self._save()
+            return self.notes
+
+    def snooze(self, note_id, minutes=REMINDER_SNOOZE_MINUTES):
+        when = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
+        return self.set_reminder(note_id, when.isoformat(timespec="minutes"))
+
+    def check_reminders(self, notify=None):
+        """Notify about every open note whose reminder is due. Returns how many."""
+        notify = notify or _notify
+        now = datetime.datetime.now()
+        sent = 0
+        with self._locked():
+            for n in self.notes:
+                if n.get("done") or n.get("reminded") or not n.get("remind_at"):
+                    continue
+                try:
+                    due = datetime.datetime.fromisoformat(n["remind_at"])
+                except (TypeError, ValueError):
+                    continue
+                if due <= now:
+                    notify(n)
+                    n["reminded"] = True
+                    sent += 1
+            if sent:
+                self._save()
+        return sent
+
+
+def _notify(note):
+    """Show a desktop notification for a due note."""
+    text = " ".join(str(note.get("Content", "")).split())
+    if len(text) > 200:
+        text = text[:199] + "…"
+    if text.startswith("-"):
+        # A note like "--exec" would otherwise be read as an option, not text.
+        text = "⁠" + text  # invisible word joiner
+    app = os.path.abspath(__file__)
+    if shutil.which("omarchy-notification-send"):
+        cmd = [
+            "omarchy-notification-send", "--app-name", "omanotes",
+            "-g", "\U000f088c", "-u", "normal", "Reminder", text,
+            "--action", "Mark done", sys.executable, app, "--done",
+            "--action", f"Snooze {REMINDER_SNOOZE_MINUTES} min", sys.executable, app, "--snooze",
+            # Appended to both buttons' commands: which note they act on.
+            "--with", note["id"],
+        ]
+    elif shutil.which("notify-send"):
+        cmd = ["notify-send", "--app-name=omanotes", "Reminder", text]
+    else:
+        print(f"omanotes reminder: {text}", file=sys.stderr)
+        return
+    # Don't wait: notification commands can stay running until a button is used.
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def _take_window_lock():
@@ -262,7 +357,22 @@ def main():
                         help="ask for a note with the Omarchy prompt and add it")
     action.add_argument("--toggle", action="store_true",
                         help="close the window if it is open, otherwise open it")
+    action.add_argument("--check-reminders", action="store_true",
+                        help="send notifications for reminders that are due")
+    action.add_argument("--done", metavar="ID", help="mark a note done")
+    action.add_argument("--snooze", metavar="ID",
+                        help=f"remind about a note again in {REMINDER_SNOOZE_MINUTES} minutes")
     args = parser.parse_args()
+
+    if args.check_reminders:
+        Counter().check_reminders()
+        return
+    if args.done:
+        Counter().mark_done(args.done)
+        return
+    if args.snooze:
+        Counter().snooze(args.snooze)
+        return
 
     if args.add is not None:
         if not args.add.strip():

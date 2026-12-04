@@ -21,7 +21,66 @@ const PIN_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" str
   <path d="M12 17v5"/><path d="M9 10.76V6h6v4.76a2 2 0 0 0 1.11 1.79l1.78.9A2 2 0 0 1 19 15.24V17H5v-1.76a2 2 0 0 1 1.11-1.79l1.78-.9A2 2 0 0 0 9 10.76z"/>
   <path d="M8 6h8"/></svg>`;
 
+const BELL_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`;
+
 let dragging = false;
+
+// "YYYY-MM-DDTHH:MM" in local time, the format main.py stores and
+// <input type="datetime-local"> uses.
+function toLocalIso(d) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// "15:30", "tomorrow 09:00" or "Dec 6, 09:00".
+function formatReminder(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return iso;
+    const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    const day = new Date(d); day.setHours(0, 0, 0, 0);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Math.round((day - today) / 86400000);
+    if (days === 0) return time;
+    if (days === 1) return `tomorrow ${time}`;
+    return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+}
+
+// The row under a note for setting its reminder.
+function makeReminderRow(note) {
+    const row = document.createElement("div");
+    row.className = "remind-row";
+    // Clicks here must not toggle the note done.
+    row.addEventListener("click", (e) => e.stopPropagation());
+    row.addEventListener("dblclick", (e) => e.stopPropagation());
+
+    const set = async (iso) => renderNotes(await api.set_reminder(note.id, iso));
+    const input = document.createElement("input");
+    input.type = "datetime-local";
+    input.value = note.remind_at || "";
+    input.addEventListener("change", () => { if (input.value) set(input.value); });
+
+    const chip = (label, makeDate) => {
+        const b = document.createElement("button");
+        b.className = "chip";
+        b.textContent = label;
+        b.addEventListener("click", () => set(toLocalIso(makeDate())));
+        return b;
+    };
+    const inHours = (h) => () => new Date(Date.now() + h * 3600000);
+    const tomorrowAt9 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; };
+
+    row.append(input, chip("in 1 h", inHours(1)), chip("in 3 h", inHours(3)), chip("tomorrow 9:00", tomorrowAt9));
+    if (note.remind_at) {
+        const clear = document.createElement("button");
+        clear.className = "chip clear";
+        clear.textContent = "clear";
+        clear.addEventListener("click", () => set(""));
+        row.append(clear);
+    }
+    return row;
+}
 
 function formatDate(iso) {
     const d = new Date(iso);
@@ -161,14 +220,37 @@ function drawNotes({ animate = true } = {}) {
             renderNotes(await api.pin_note(note.id));
         });
 
+        const bell = document.createElement("button");
+        bell.className = "bell" + (note.remind_at ? " set" : "");
+        bell.title = "Reminder";
+        bell.innerHTML = BELL_SVG;
+        bell.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const open = card.querySelector(".remind-row");
+            if (open) open.remove();
+            else {
+                const row = makeReminderRow(note);
+                card.append(row);
+                row.scrollIntoView({ block: "nearest" });
+            }
+        });
+
         const left = document.createElement("div");
         left.className = "meta-left";
         if (canDrag) left.append(makeDragHandle(card));
         left.append(date);
+        if (note.remind_at) {
+            const badge = document.createElement("span");
+            const overdue = !note.done && new Date(note.remind_at) <= new Date();
+            badge.className = "reminder" + (overdue ? " overdue" : "");
+            badge.title = overdue ? "Reminder is past" : "Reminder";
+            badge.textContent = "⏰ " + formatReminder(note.remind_at);
+            left.append(badge);
+        }
 
         const actions = document.createElement("div");
         actions.className = "actions";
-        actions.append(pin, del);
+        actions.append(bell, pin, del);
 
         meta.append(left, actions);
 
@@ -331,7 +413,7 @@ async function syncNotes() {
         const version = await api.notes_version();
         if (version === notesVersion) return;
         // Don't throw away a note that is being edited; retry on the next tick.
-        if (dragging || document.querySelector("textarea.edit")) return;
+        if (dragging || document.querySelector("textarea.edit, .remind-row")) return;
         notesVersion = version;
         renderNotes(await api.show_notes());
     } catch (e) {

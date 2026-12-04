@@ -17,6 +17,9 @@ BarWidget {
 
   property int openCount: 0
   property string firstOpen: ""
+  // Earliest pending reminder (ms since epoch), or 0 when there is none.
+  property real nextReminder: 0
+  property real lastReminderCheck: 0
 
   function applyNotes(raw) {
     try {
@@ -28,9 +31,28 @@ BarWidget {
       open = pinned.concat(open.filter(function(n) { return !n.pinned }))
       root.openCount = open.length
       root.firstOpen = open.length ? String(open[0].Content || "") : ""
+
+      var next = 0
+      open.forEach(function(n) {
+        if (!n.remind_at || n.reminded) return
+        // "YYYY-MM-DDTHH:MM" without an offset is parsed as local time.
+        var t = new Date(n.remind_at).getTime()
+        if (isFinite(t) && (next === 0 || t < next)) next = t
+      })
+      root.nextReminder = next
+      root.checkReminders()
     } catch (error) {
       // Leave the last good values while the file is mid-write or invalid.
     }
+  }
+
+  // main.py sends the notification and marks the note, under the notes lock.
+  function checkReminders() {
+    var now = Date.now()
+    if (!root.bar || root.nextReminder === 0 || now < root.nextReminder) return
+    if (now - root.lastReminderCheck < 60000) return  // don't hammer it if it fails
+    root.lastReminderCheck = now
+    root.runApp("--check-reminders")
   }
 
   function tooltipLine(value) {
@@ -55,7 +77,10 @@ BarWidget {
     interval: 10000
     running: true
     repeat: true
-    onTriggered: notesFile.reload()
+    onTriggered: {
+      notesFile.reload()
+      root.checkReminders()
+    }
   }
 
   readonly property string appPath: decodeURIComponent(

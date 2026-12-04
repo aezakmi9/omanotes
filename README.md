@@ -9,6 +9,7 @@ A small frameless desktop notes widget built with [pywebview](https://pywebview.
 - Add notes (Enter to add, Shift+Enter for a new line)
 - Click a note to mark it done; double-click it to edit (Enter saves, Esc cancels)
 - Delete single notes or clear all done notes at once
+- Reminders: click the bell on a note to set one (or pick "in 1 h", "in 3 h", "tomorrow 9:00"). When it is due you get a desktop notification with "Mark done" and "Snooze 10 min" buttons. Reminders are sent by the bar widget, so the window doesn't need to be open
 - Pin notes to the top, and drag notes by the ⋮⋮ handle to reorder them
 - Search notes (Ctrl+F, Esc clears) and switch between all, open and done notes
 - Follows the current Omarchy theme colors, and switches live when you change themes
