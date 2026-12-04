@@ -166,11 +166,27 @@ async function syncTheme() {
     }
 }
 
+// Pick up notes added from outside the window (bar quick-add, `main.py --add`).
+let notesVersion = null;
+
+async function syncNotes() {
+    try {
+        const version = await api.notes_version();
+        if (version === notesVersion) return;
+        // Don't throw away a note that is being edited; retry on the next tick.
+        if (document.querySelector("textarea.edit")) return;
+        notesVersion = version;
+        renderNotes(await api.show_notes());
+    } catch (e) {
+        // Try again on the next tick.
+    }
+}
+
 window.addEventListener("pywebviewready", async () => {
     api = window.pywebview.api;
     await syncTheme();
-    setInterval(syncTheme, 2000);
-    renderNotes(await api.show_notes());
+    await syncNotes();
+    setInterval(() => { syncTheme(); syncNotes(); }, 2000);
 
     const addNote = async () => {
         const text = input.value.trim();

@@ -39,7 +39,13 @@ omanotes ships as an Omarchy bar widget. Install the Python requirements above, 
 omarchy plugin add https://github.com/aezakmi9/omanotes --enable
 ```
 
-Click the notes icon in the bar to open the widget, and click it again to close it.
+Click the notes icon in the bar to open the widget, and click it again to close it. The icon shows how many notes are still open. Right-click it to add a note without opening the window.
+
+You can also add a note from a terminal or a keybinding:
+
+```sh
+python3 main.py --add "Buy milk"
+```
 
 To remove it:
 

@@ -1,4 +1,4 @@
-import webview
+import argparse
 import datetime
 import json
 import os
@@ -96,14 +96,33 @@ class Counter:
             json.dump(self.notes, f, ensure_ascii=False, indent=2)
         os.replace(tmp, NOTES_FILE)
 
+    def _refresh(self):
+        """Re-read the file, so changes from `main.py --add` aren't overwritten."""
+        try:
+            with open(NOTES_FILE, "r") as f:
+                notes = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return
+        if isinstance(notes, list):
+            self.notes = notes
+
     def _find(self, note_id):
         return next((n for n in self.notes if n["id"] == note_id), None)
 
     # --- API exposed to JS ---
     def show_notes(self):
+        self._refresh()
         return self.notes
 
+    def notes_version(self):
+        """Changes whenever the notes file does, so the UI can poll cheaply."""
+        try:
+            return os.stat(NOTES_FILE).st_mtime_ns
+        except OSError:
+            return None
+
     def add_note(self, note):
+        self._refresh()
         note = (note or "").strip()
         if not note:
             return self.notes
@@ -112,6 +131,7 @@ class Counter:
         return self.notes
 
     def toggle_note(self, note_id):
+        self._refresh()
         n = self._find(note_id)
         if n:
             n["done"] = not n.get("done", False)
@@ -119,6 +139,7 @@ class Counter:
         return self.notes
 
     def edit_note(self, note_id, content):
+        self._refresh()
         content = (content or "").strip()
         n = self._find(note_id)
         if n and content:
@@ -127,6 +148,7 @@ class Counter:
         return self.notes
 
     def delete_note(self, note_id):
+        self._refresh()
         self.notes = [n for n in self.notes if n["id"] != note_id]
         self._save()
         return self.notes
@@ -146,15 +168,29 @@ class Counter:
         return {"version": version, "colors": colors}
 
     def close(self):
+        import webview
         webview.windows[0].destroy()
 
     def clear_done(self):
+        self._refresh()
         self.notes = [n for n in self.notes if not n.get("done")]
         self._save()
         return self.notes
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser(description="omanotes desktop notes widget")
+    parser.add_argument("--add", metavar="TEXT",
+                        help="add a note without opening the window")
+    args = parser.parse_args()
+
+    if args.add is not None:
+        if not args.add.strip():
+            parser.error("--add needs some text")
+        Counter().add_note(args.add)
+        return
+
+    import webview
     webview.create_window(
         title="Focus Widget",
         url="index.html",
@@ -168,3 +204,7 @@ if __name__ == "__main__":
     )
 
     webview.start(gui="gtk")
+
+
+if __name__ == "__main__":
+    main()

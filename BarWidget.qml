@@ -82,12 +82,21 @@ BarWidget {
     text: root.openCount > 0 && !root.vertical
       ? root.icon + " " + root.openCount
       : root.icon
-    tooltipText: root.openCount === 0
+    tooltipText: (root.openCount === 0
       ? "omanotes: no open notes"
-      : "omanotes: " + root.openCount + " open · " + root.tooltipLine(root.firstOpen)
+      : "omanotes: " + root.openCount + " open · " + root.tooltipLine(root.firstOpen))
+      + "\nRight-click to add a note"
 
     onPressed: function(mouseButton) {
       if (!root.bar) return
+      if (mouseButton === Qt.RightButton) {
+        // Quick add: Omarchy's themed one-line prompt, then save without
+        // opening the window. Cancelling the prompt exits non-zero, so nothing
+        // is added.
+        root.bar.run("text=$(omarchy-menu-input 'New note' --width 400) && "
+          + "python3 " + root.shellQuote(root.appPath) + " --add \"$text\"")
+        return
+      }
       root.bar.run("pkill -f -- " + root.shellQuote(root.appPattern)
         + " || exec python3 " + root.shellQuote(root.appPath))
     }
