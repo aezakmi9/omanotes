@@ -2,9 +2,13 @@ const notesContainer = document.getElementById("notesContainer");
 const noteCount = document.getElementById("noteCount");
 const clearDoneBtn = document.getElementById("clearDone");
 const input = document.getElementById("i");
+const searchInput = document.getElementById("search");
+const filterGroup = document.getElementById("filter");
 
 let api = null;
 let lastCount = 0;
+let allNotes = [];
+let filterMode = localStorage.getItem("omanotes.filter") || "all";
 
 const TRASH_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -49,25 +53,71 @@ function startEdit(note, content) {
     });
 }
 
-function renderNotes(notes) {
-    notesContainer.replaceChildren();
+// Put the text in `el`, wrapping each case-insensitive match of `query` in <mark>.
+// Built from text nodes, so note content is never parsed as HTML.
+function setHighlighted(el, text, query) {
+    el.replaceChildren();
+    if (!query) { el.textContent = text; return; }
+    const lower = text.toLowerCase();
+    let i = 0;
+    for (let at = lower.indexOf(query); at !== -1; at = lower.indexOf(query, i)) {
+        if (at > i) el.append(text.slice(i, at));
+        const mark = document.createElement("mark");
+        mark.textContent = text.slice(at, at + query.length);
+        el.append(mark);
+        i = at + query.length;
+    }
+    if (i < text.length) el.append(text.slice(i));
+}
 
+function setFilter(mode) {
+    filterMode = ["all", "open", "done"].includes(mode) ? mode : "all";
+    localStorage.setItem("omanotes.filter", filterMode);
+    for (const b of filterGroup.querySelectorAll("button")) {
+        b.classList.toggle("active", b.dataset.filter === filterMode);
+    }
+}
+
+// Store the latest notes from Python and redraw.
+function renderNotes(notes) {
+    allNotes = notes;
     const done = notes.filter((n) => n.done).length;
     noteCount.textContent = notes.length
         ? `${done}/${notes.length} done`
         : "";
     clearDoneBtn.hidden = done === 0;
+    drawNotes();
 
-    if (!notes.length) {
+    // Only jump to the bottom when a note was added.
+    if (notes.length > lastCount) {
+        notesContainer.scrollTop = notesContainer.scrollHeight;
+    }
+    lastCount = notes.length;
+}
+
+// Draw the notes that match the search box and the all/open/done switch.
+// `animate: false` skips the card fade-in, so typing in search doesn't flicker.
+function drawNotes({ animate = true } = {}) {
+    notesContainer.classList.toggle("no-anim", !animate);
+    notesContainer.replaceChildren();
+    const query = searchInput.value.trim().toLowerCase();
+    const shown = allNotes.filter((n) =>
+        (filterMode === "all" || (filterMode === "done") === Boolean(n.done))
+        && (!query || String(n["Content"]).toLowerCase().includes(query)));
+
+    if (!shown.length) {
         const empty = document.createElement("p");
         empty.className = "empty";
-        empty.textContent = "Nothing here yet. Write your first note below.";
+        empty.textContent = !allNotes.length
+            ? "Nothing here yet. Write your first note below."
+            : query
+                ? "No notes match your search."
+                : filterMode === "done" ? "No done notes yet." : "Nothing left to do.";
         notesContainer.append(empty);
-        lastCount = 0;
         return;
     }
 
-    for (const note of notes) {
+    for (const note of shown) {
         const card = document.createElement("article");
         card.className = "note" + (note.done ? " done" : "");
         card.title = "Click to toggle done · double-click to edit";
@@ -93,7 +143,7 @@ function renderNotes(notes) {
         meta.append(date, del);
 
         const content = document.createElement("p");
-        content.textContent = note["Content"];
+        setHighlighted(content, note["Content"], query);
 
         // Delay single-click so a double-click (edit) doesn't also toggle.
         let clickTimer = null;
@@ -112,13 +162,30 @@ function renderNotes(notes) {
         card.append(meta, content);
         notesContainer.append(card);
     }
-
-    // Only jump to the bottom when a note was added.
-    if (notes.length > lastCount) {
-        notesContainer.scrollTop = notesContainer.scrollHeight;
-    }
-    lastCount = notes.length;
 }
+
+setFilter(filterMode);
+filterGroup.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-filter]");
+    if (!b) return;
+    setFilter(b.dataset.filter);
+    drawNotes({ animate: false });
+});
+searchInput.addEventListener("input", () => drawNotes({ animate: false }));
+searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && searchInput.value) {
+        e.preventDefault();
+        searchInput.value = "";
+        drawNotes({ animate: false });
+    }
+});
+document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+    }
+});
 
 // --- Omarchy theme -------------------------------------------------------
 const THEME_VARS = ["--bg", "--surface", "--surface-hover", "--border", "--text",
@@ -191,6 +258,9 @@ window.addEventListener("pywebviewready", async () => {
     const addNote = async () => {
         const text = input.value.trim();
         if (!text) return;
+        // Make sure the new note is visible.
+        searchInput.value = "";
+        if (filterMode === "done") setFilter("all");
         renderNotes(await api.add_note(text));
         input.value = "";
         input.focus();

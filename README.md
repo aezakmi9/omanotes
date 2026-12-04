@@ -9,6 +9,7 @@ A small frameless desktop notes widget built with [pywebview](https://pywebview.
 - Add notes (Enter to add, Shift+Enter for a new line)
 - Click a note to mark it done; double-click it to edit (Enter saves, Esc cancels)
 - Delete single notes or clear all done notes at once
+- Search notes (Ctrl+F, Esc clears) and switch between all, open and done notes
 - Follows the current Omarchy theme colors, and switches live when you change themes
 - Notes are saved to `~/.local/share/omanotes/notes.json` (or `$XDG_DATA_HOME/omanotes/`), so they survive reinstalling or updating the plugin
 - A `notes.json` next to the app from older versions is copied there automatically on first run

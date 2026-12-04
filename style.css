@@ -89,6 +89,54 @@ h2 {
     white-space: nowrap;
 }
 
+/* Search + all/open/done switch */
+.toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.toolbar input[type="search"] {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    outline: none;
+}
+
+.toolbar input[type="search"]::placeholder { color: var(--muted); }
+.toolbar input[type="search"]:focus { border-color: var(--accent-strong); }
+
+.filter {
+    display: flex;
+    padding: 2px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.filter button {
+    padding: 4px 8px;
+    background: none;
+    color: var(--muted);
+    font-size: 11px;
+    border-radius: 6px;
+}
+
+.filter button:hover { background: var(--surface-hover); color: var(--text); }
+.filter button.active { background: var(--accent); color: var(--on-accent); }
+
+mark {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+    color: inherit;
+    border-radius: 2px;
+}
+
 /* Notes list */
 .notes {
     flex: 1;
@@ -288,6 +336,8 @@ button:hover {
 button:active {
     transform: translateY(1px);
 }
+
+.notes.no-anim .note { animation: none; }
 
 @keyframes fade-in {
     from { opacity: 0; transform: translateY(4px); }
