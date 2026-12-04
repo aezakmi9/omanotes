@@ -2,10 +2,17 @@ import webview
 import datetime
 import json
 import os
+import shutil
 import uuid
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-NOTES_FILE = os.path.join(BASE_DIR, "notes.json")
+DATA_DIR = os.path.join(
+    os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+    "omanotes",
+)
+NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
+# Older versions kept notes next to the app.
+OLD_NOTES_FILE = os.path.join(BASE_DIR, "notes.json")
 LEGACY_NOTES_FILE = os.path.join(BASE_DIR, "notes.txt")
 
 
@@ -64,6 +71,10 @@ class Counter:
 
     # --- storage ---
     def _load(self):
+        os.makedirs(DATA_DIR, exist_ok=True)
+        if not os.path.exists(NOTES_FILE) and os.path.exists(OLD_NOTES_FILE):
+            # Copy rather than move, so the old file stays as a backup.
+            shutil.copy2(OLD_NOTES_FILE, NOTES_FILE)
         if os.path.exists(NOTES_FILE):
             with open(NOTES_FILE, "r") as f:
                 return json.load(f)
