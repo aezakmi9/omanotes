@@ -62,14 +62,10 @@ BarWidget {
     return "'" + String(value).replace(/'/g, "'\\''") + "'"
   }
 
-  function regexEscape(value) {
-    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  // main.py handles both actions, so a keybinding can run the same commands.
+  function runApp(flag) {
+    root.bar.run("exec python3 " + root.shellQuote(root.appPath) + " " + flag)
   }
-
-  // Matches "python3 /path/main.py" or "/usr/bin/python /path/main.py".
-  // The "$" anchor keeps it from matching the shell that runs the toggle
-  // command, because that command line ends with a quote, not "main.py".
-  readonly property string appPattern: "python[0-9.]* " + regexEscape(appPath) + "$"
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -89,16 +85,8 @@ BarWidget {
 
     onPressed: function(mouseButton) {
       if (!root.bar) return
-      if (mouseButton === Qt.RightButton) {
-        // Quick add: Omarchy's themed one-line prompt, then save without
-        // opening the window. Cancelling the prompt exits non-zero, so nothing
-        // is added.
-        root.bar.run("text=$(omarchy-menu-input 'New note' --width 400) && "
-          + "python3 " + root.shellQuote(root.appPath) + " --add \"$text\"")
-        return
-      }
-      root.bar.run("pkill -f -- " + root.shellQuote(root.appPattern)
-        + " || exec python3 " + root.shellQuote(root.appPath))
+      // Right-click: quick add with Omarchy's prompt, without opening the window.
+      root.runApp(mouseButton === Qt.RightButton ? "--quick-add" : "--toggle")
     }
   }
 }

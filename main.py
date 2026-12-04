@@ -1,8 +1,12 @@
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import shutil
+import signal
+import subprocess
+import sys
 import tomllib
 import uuid
 
@@ -19,6 +23,10 @@ LEGACY_NOTES_FILE = os.path.join(BASE_DIR, "notes.txt")
 THEME_COLORS_FILE = os.path.join(
     os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
     "omarchy", "current", "theme", "colors.toml",
+)
+# Held by the open window for its whole life; see --toggle.
+LOCK_FILE = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or DATA_DIR, "omanotes.lock",
 )
 
 
@@ -178,16 +186,79 @@ class Counter:
         return self.notes
 
 
+def _take_window_lock():
+    """Return the lock file if this process may open the window, else None.
+
+    The open window keeps the lock until it exits, so a second window can't
+    start, and --toggle can find the open one.
+    """
+    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
+    lock = open(LOCK_FILE, "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    lock.seek(0)
+    lock.truncate()
+    lock.write(str(os.getpid()))
+    lock.flush()
+    return lock
+
+
+def _close_open_window():
+    """Ask the open window to quit. Returns True if there was one."""
+    try:
+        with open(LOCK_FILE) as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _quick_add():
+    """Ask for a note with Omarchy's prompt and save it."""
+    try:
+        result = subprocess.run(
+            ["omarchy-menu-input", "New note", "--width", "400"],
+            capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        sys.exit("omanotes: --quick-add needs Omarchy (omarchy-menu-input)")
+    text = result.stdout.strip()
+    if result.returncode == 0 and text:  # non-zero means the prompt was cancelled
+        Counter().add_note(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description="omanotes desktop notes widget")
-    parser.add_argument("--add", metavar="TEXT",
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--add", metavar="TEXT",
                         help="add a note without opening the window")
+    action.add_argument("--quick-add", action="store_true",
+                        help="ask for a note with the Omarchy prompt and add it")
+    action.add_argument("--toggle", action="store_true",
+                        help="close the window if it is open, otherwise open it")
     args = parser.parse_args()
 
     if args.add is not None:
         if not args.add.strip():
             parser.error("--add needs some text")
         Counter().add_note(args.add)
+        return
+    if args.quick_add:
+        _quick_add()
+        return
+
+    lock = _take_window_lock()
+    if lock is None:
+        # The window is already open.
+        if args.toggle:
+            _close_open_window()
         return
 
     import webview
@@ -204,6 +275,7 @@ def main():
     )
 
     webview.start(gui="gtk")
+    lock.close()
 
 
 if __name__ == "__main__":

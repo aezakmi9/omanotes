@@ -41,9 +41,24 @@ omarchy plugin add https://github.com/aezakmi9/omanotes --enable
 
 Click the notes icon in the bar to open the widget, and click it again to close it. The icon shows how many notes are still open. Right-click it to add a note without opening the window.
 
-You can also add a note from a terminal or a keybinding:
+### Keyboard shortcuts
+
+Plugins can't add keybindings themselves, so add them to `~/.config/hypr/bindings.lua`:
+
+```lua
+local omanotes = os.getenv("HOME") .. "/.config/omarchy/plugins/io.github.aezakmi9.omanotes/main.py"
+o.bind("SUPER + N", "Notes", "python3 " .. omanotes .. " --toggle")
+o.bind("SUPER + ALT + N", "Quick note", "python3 " .. omanotes .. " --quick-add")
+```
+
+Both keys are free in a default Omarchy setup; check yours with `omarchy menu keybindings --print`.
+
+### Command line
 
 ```sh
+python3 main.py              # open the window (does nothing if it's already open)
+python3 main.py --toggle     # open the window, or close it if it's open
+python3 main.py --quick-add  # ask for a note with the Omarchy prompt
 python3 main.py --add "Buy milk"
 ```
 
