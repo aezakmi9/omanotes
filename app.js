@@ -9,6 +9,48 @@ let api = null;
 let lastCount = 0;
 let allNotes = [];
 let filterMode = localStorage.getItem("omanotes.filter") || "all";
+let activeTag = "";  // lowercase, without "#"; "" means no tag filter
+const tagBar = document.getElementById("tagBar");
+
+// "#word" at the start or after whitespace, so "C#" and "page#top" aren't tags.
+const TAG_RE = /(?<=^|\s)#[\p{L}\p{N}_-]+/gu;
+
+function tagsOf(text) {
+    return [...new Set((String(text).match(TAG_RE) || []).map((t) => t.slice(1).toLowerCase()))];
+}
+
+// Same tag, same color: one of six theme palette colors, picked by a hash.
+function tagColor(tag) {
+    let h = 0;
+    for (const ch of tag) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+    return `var(--tag-${h % 6})`;
+}
+
+function setActiveTag(tag) {
+    activeTag = activeTag === tag ? "" : tag;
+    drawNotes({ animate: false });
+}
+
+function makeTagChip(tag, label) {
+    const chip = document.createElement("button");
+    chip.className = "tag" + (tag === activeTag ? " active" : "");
+    chip.style.setProperty("--tag-color", tagColor(tag));
+    chip.textContent = label;
+    chip.title = tag === activeTag ? "Show all notes" : `Show only #${tag}`;
+    chip.addEventListener("click", (e) => { e.stopPropagation(); setActiveTag(tag); });
+    chip.addEventListener("dblclick", (e) => e.stopPropagation());
+    return chip;
+}
+
+// The row of every tag in use, with counts.
+function drawTagBar() {
+    const counts = new Map();
+    for (const n of allNotes) for (const t of tagsOf(n["Content"])) counts.set(t, (counts.get(t) || 0) + 1);
+    if (activeTag && !counts.has(activeTag)) activeTag = "";  // its last note is gone
+    tagBar.replaceChildren(...[...counts].sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([t, c]) => makeTagChip(t, `#${t} ${c}`)));
+    tagBar.hidden = counts.size === 0;
+}
 
 const TRASH_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -119,11 +161,26 @@ function startEdit(note, content) {
     });
 }
 
-// Put the text in `el`, wrapping each case-insensitive match of `query` in <mark>.
-// Built from text nodes, so note content is never parsed as HTML.
-function setHighlighted(el, text, query) {
+// Note text with #tags as clickable chips and search matches highlighted.
+function setContent(el, text, query) {
     el.replaceChildren();
-    if (!query) { el.textContent = text; return; }
+    let i = 0;
+    for (const m of text.matchAll(TAG_RE)) {
+        if (m.index > i) el.append(highlighted(text.slice(i, m.index), query));
+        const chip = makeTagChip(m[0].slice(1).toLowerCase(), "");
+        chip.classList.add("inline");
+        chip.append(highlighted(m[0], query));
+        el.append(chip);
+        i = m.index + m[0].length;
+    }
+    if (i < text.length) el.append(highlighted(text.slice(i), query));
+}
+
+// `text` as a fragment, wrapping each case-insensitive match of `query` in <mark>.
+// Built from text nodes, so note content is never parsed as HTML.
+function highlighted(text, query) {
+    const el = document.createDocumentFragment();
+    if (!query) { el.append(text); return el; }
     const lower = text.toLowerCase();
     let i = 0;
     for (let at = lower.indexOf(query); at !== -1; at = lower.indexOf(query, i)) {
@@ -134,6 +191,7 @@ function setHighlighted(el, text, query) {
         i = at + query.length;
     }
     if (i < text.length) el.append(text.slice(i));
+    return el;
 }
 
 function setFilter(mode) {
@@ -166,13 +224,15 @@ function renderNotes(notes) {
 function drawNotes({ animate = true } = {}) {
     notesContainer.classList.toggle("no-anim", !animate);
     notesContainer.replaceChildren();
+    drawTagBar();
     const query = searchInput.value.trim().toLowerCase();
     // Pinned notes first; otherwise the saved order. (sort is stable)
     const ordered = [...allNotes].sort((a, b) => Boolean(b.pinned) - Boolean(a.pinned));
     // Dragging only makes sense when every note is on screen.
-    const canDrag = filterMode === "all" && !query;
+    const canDrag = filterMode === "all" && !query && !activeTag;
     const shown = ordered.filter((n) =>
         (filterMode === "all" || (filterMode === "done") === Boolean(n.done))
+        && (!activeTag || tagsOf(n["Content"]).includes(activeTag))
         && (!query || String(n["Content"]).toLowerCase().includes(query)));
 
     if (!shown.length) {
@@ -180,7 +240,7 @@ function drawNotes({ animate = true } = {}) {
         empty.className = "empty";
         empty.textContent = !allNotes.length
             ? "Nothing here yet. Write your first note below."
-            : query
+            : query || activeTag
                 ? "No notes match your search."
                 : filterMode === "done" ? "No done notes yet." : "Nothing left to do.";
         notesContainer.append(empty);
@@ -255,7 +315,7 @@ function drawNotes({ animate = true } = {}) {
         meta.append(left, actions);
 
         const content = document.createElement("p");
-        setHighlighted(content, note["Content"], query);
+        setContent(content, note["Content"], query);
 
         // Delay single-click so a double-click (edit) doesn't also toggle.
         let clickTimer = null;
@@ -361,7 +421,8 @@ document.addEventListener("keydown", (e) => {
 
 // --- Omarchy theme -------------------------------------------------------
 const THEME_VARS = ["--bg", "--surface", "--surface-hover", "--border", "--text",
-    "--muted", "--accent", "--accent-strong", "--danger", "--on-accent"];
+    "--muted", "--accent", "--accent-strong", "--danger", "--on-accent",
+    "--tag-0", "--tag-1", "--tag-2", "--tag-3", "--tag-4", "--tag-5"];
 let themeVersion = null;
 
 function applyTheme(theme) {
@@ -390,6 +451,11 @@ function applyTheme(theme) {
     root.setProperty("--accent-strong", accent);
     root.setProperty("--danger", hex(c.red) || hex(c.urgent) || "#f87171");
     root.setProperty("--on-accent", bg);
+    ["red", "yellow", "green", "cyan", "blue", "magenta"].forEach((name, i) => {
+        const color = hex(c[name]);
+        if (color) root.setProperty(`--tag-${i}`, color);
+        else root.removeProperty(`--tag-${i}`);
+    });
 }
 
 async function syncTheme() {
@@ -433,6 +499,7 @@ window.addEventListener("pywebviewready", async () => {
         // Make sure the new note is visible.
         searchInput.value = "";
         if (filterMode === "done") setFilter("all");
+        if (activeTag && !tagsOf(text).includes(activeTag)) activeTag = "";
         renderNotes(await api.add_note(text));
         input.value = "";
         input.focus();

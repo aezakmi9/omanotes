@@ -11,6 +11,7 @@ A small frameless desktop notes widget built with [pywebview](https://pywebview.
 - Delete single notes or clear all done notes at once
 - Reminders: click the bell on a note to set one (or pick "in 1 h", "in 3 h", "tomorrow 9:00"). When it is due you get a desktop notification with "Mark done" and "Snooze 10 min" buttons. Reminders are sent by the bar widget, so the window doesn't need to be open
 - Pin notes to the top, and drag notes by the ⋮⋮ handle to reorder them
+- Tags: write `#work`, `#home` etc. anywhere in a note. Tags get theme colors; click one (in a note or in the tag row) to show only those notes, click again to show all
 - Search notes (Ctrl+F, Esc clears) and switch between all, open and done notes
 - Follows the current Omarchy theme colors, and switches live when you change themes
 - Notes are saved to `~/.local/share/omanotes/notes.json` (or `$XDG_DATA_HOME/omanotes/`), so they survive reinstalling or updating the plugin

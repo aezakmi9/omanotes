@@ -10,6 +10,13 @@
     --accent-strong: #8b5cf6;
     --danger: #f87171;
     --on-accent: #1a1530;
+    /* Tag colors; replaced by the theme's red/yellow/green/cyan/blue/magenta. */
+    --tag-0: #f87171;
+    --tag-1: #facc15;
+    --tag-2: #4ade80;
+    --tag-3: #22d3ee;
+    --tag-4: #60a5fa;
+    --tag-5: #c084fc;
 }
 
 * {
@@ -130,6 +137,40 @@ h2 {
 
 .filter button:hover { background: var(--surface-hover); color: var(--text); }
 .filter button.active { background: var(--accent); color: var(--on-accent); }
+
+/* Tag row and #tag chips */
+.tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-height: 48px;
+    overflow-y: auto;
+}
+
+.tags[hidden] { display: none; }
+
+button.tag {
+    padding: 1px 7px;
+    background: color-mix(in srgb, var(--tag-color) 14%, transparent);
+    color: var(--tag-color);
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    border-radius: 999px;
+}
+
+button.tag:hover { background: color-mix(in srgb, var(--tag-color) 26%, transparent); }
+button.tag.active { border-color: var(--tag-color); background: color-mix(in srgb, var(--tag-color) 26%, transparent); }
+
+/* Inside note text: same chip, sized to the text. */
+button.tag.inline {
+    padding: 0 5px;
+    font-size: inherit;
+    font-weight: 600;
+    line-height: inherit;
+}
+
+.note.done button.tag.inline { color: var(--muted); background: var(--surface); }
 
 mark {
     background: color-mix(in srgb, var(--accent) 35%, transparent);
