@@ -138,6 +138,54 @@ h2 {
 .filter button:hover { background: var(--surface-hover); color: var(--text); }
 .filter button.active { background: var(--accent); color: var(--on-accent); }
 
+/* Markdown in notes */
+.note p .line { display: block; }
+.note p .line.bullet { position: relative; }
+.note p .line.bullet::before {
+    content: "•";
+    position: absolute;
+    margin-left: -0.9em;
+    color: var(--accent);
+}
+
+.note p .line.check {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.note p .line.check input {
+    flex-shrink: 0;
+    margin: 0;
+    position: relative;
+    top: 2px;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.note p .line.check .checked {
+    text-decoration: line-through;
+    color: var(--muted);
+}
+
+.note p code {
+    padding: 0 4px;
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace;
+    font-size: 0.9em;
+}
+
+.note p a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    overflow-wrap: anywhere;
+}
+
+.note p a:hover { color: var(--text); }
+
 /* Undo toast */
 .toast-anchor {
     position: relative;

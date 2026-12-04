@@ -161,17 +161,92 @@ function startEdit(note, content) {
     });
 }
 
-// Note text with #tags as clickable chips and search matches highlighted.
-function setContent(el, text, query) {
+// --- Note text: a small markdown subset -----------------------------------
+// Lines: "- [ ] task" / "- [x] task" checkboxes, "- item" / "* item" bullets.
+// Inline: **bold**, `code`, http(s) links and #tags. Everything is built from
+// DOM nodes (never innerHTML), so note text can't inject markup.
+const CHECK_RE = /^(\s*)[-*] \[( |x|X)\] (.*)$/;
+const BULLET_RE = /^(\s*)[-*] (.*)$/;
+// code | bold | link | tag
+const INLINE_RE = new RegExp(
+    "`([^`\n]+)`|\\*\\*([^*\n]+)\\*\\*|(https?:\\/\\/[^\\s<>\"]+)|" + TAG_RE.source, "gu");
+
+function setContent(el, note, query) {
     el.replaceChildren();
+    const lines = String(note["Content"]).split("\n");
+    lines.forEach((line, index) => {
+        const row = document.createElement("span");
+        row.className = "line";
+        let m;
+        if ((m = CHECK_RE.exec(line))) {
+            row.classList.add("check");
+            row.style.paddingLeft = `${m[1].length * 0.5}em`;
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = m[2] !== " ";
+            box.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                // Rewrite just this line's "[ ]" / "[x]" and save the note.
+                const updated = [...lines];
+                updated[index] = `${m[1]}- [${box.checked ? "x" : " "}] ${m[3]}`;
+                renderNotes(await api.edit_note(note.id, updated.join("\n")));
+            });
+            box.addEventListener("dblclick", (e) => e.stopPropagation());
+            const label = document.createElement("span");
+            if (box.checked) label.className = "checked";
+            appendInline(label, m[3], query);
+            row.append(box, label);
+        } else if ((m = BULLET_RE.exec(line))) {
+            row.classList.add("bullet");
+            row.style.paddingLeft = `${m[1].length * 0.5 + 1}em`;
+            appendInline(row, m[2], query);
+        } else {
+            appendInline(row, line, query);
+            if (!line) row.append("\u200b");  // keep empty lines' height
+        }
+        el.append(row);
+    });
+}
+
+// Append `text` to `el`, turning inline markdown, links and tags into nodes.
+function appendInline(el, text, query) {
     let i = 0;
-    for (const m of text.matchAll(TAG_RE)) {
+    for (const m of text.matchAll(INLINE_RE)) {
+        let token = m[0];
+        if (m[3]) {
+            // Leave trailing punctuation out of a link: "see https://x.org."
+            token = token.replace(/[.,;:!?)\]'"]+$/, "");
+            if (!token.match(/^https?:\/\/./)) continue;
+        }
         if (m.index > i) el.append(highlighted(text.slice(i, m.index), query));
-        const chip = makeTagChip(m[0].slice(1).toLowerCase(), "");
-        chip.classList.add("inline");
-        chip.append(highlighted(m[0], query));
-        el.append(chip);
-        i = m.index + m[0].length;
+        if (m[1] !== undefined) {
+            const code = document.createElement("code");
+            code.append(highlighted(m[1], query));
+            el.append(code);
+        } else if (m[2] !== undefined) {
+            const b = document.createElement("strong");
+            b.append(highlighted(m[2], query));
+            el.append(b);
+        } else if (m[3]) {
+            const a = document.createElement("a");
+            a.href = token;
+            a.title = `Open ${token}`;
+            a.append(highlighted(token, query));
+            // Open in the browser, not inside the widget's own webview.
+            a.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                api.open_url(token);
+            });
+            a.addEventListener("dblclick", (e) => e.stopPropagation());
+            el.append(a);
+        } else {
+            const chip = makeTagChip(token.slice(1).toLowerCase(), "");
+            chip.classList.add("inline");
+            chip.append(highlighted(token, query));
+            el.append(chip);
+        }
+        i = m.index + token.length;
     }
     if (i < text.length) el.append(highlighted(text.slice(i), query));
 }
@@ -363,7 +438,7 @@ function drawNotes({ animate = true } = {}) {
         meta.append(left, actions);
 
         const content = document.createElement("p");
-        setContent(content, note["Content"], query);
+        setContent(content, note, query);
 
         // Delay single-click so a double-click (edit) doesn't also toggle.
         let clickTimer = null;

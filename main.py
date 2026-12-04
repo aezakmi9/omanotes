@@ -236,6 +236,19 @@ class Counter:
         colors = {k: v for k, v in data.items() if isinstance(v, str)}
         return {"version": version, "colors": colors}
 
+    def open_url(self, url):
+        """Open a link from a note in the default browser (http/https only)."""
+        if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
+            return False
+        try:
+            subprocess.Popen(["xdg-open", url], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except FileNotFoundError:
+            import webbrowser
+            webbrowser.open(url)
+        return True
+
     def close(self):
         import webview
         webview.windows[0].destroy()
