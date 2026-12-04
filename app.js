@@ -16,6 +16,13 @@ const TRASH_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" s
   <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
   <path d="M10 11v6"/><path d="M14 11v6"/></svg>`;
 
+const PIN_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M12 17v5"/><path d="M9 10.76V6h6v4.76a2 2 0 0 0 1.11 1.79l1.78.9A2 2 0 0 1 19 15.24V17H5v-1.76a2 2 0 0 1 1.11-1.79l1.78-.9A2 2 0 0 0 9 10.76z"/>
+  <path d="M8 6h8"/></svg>`;
+
+let dragging = false;
+
 function formatDate(iso) {
     const d = new Date(iso);
     if (isNaN(d)) return iso;
@@ -101,7 +108,11 @@ function drawNotes({ animate = true } = {}) {
     notesContainer.classList.toggle("no-anim", !animate);
     notesContainer.replaceChildren();
     const query = searchInput.value.trim().toLowerCase();
-    const shown = allNotes.filter((n) =>
+    // Pinned notes first; otherwise the saved order. (sort is stable)
+    const ordered = [...allNotes].sort((a, b) => Boolean(b.pinned) - Boolean(a.pinned));
+    // Dragging only makes sense when every note is on screen.
+    const canDrag = filterMode === "all" && !query;
+    const shown = ordered.filter((n) =>
         (filterMode === "all" || (filterMode === "done") === Boolean(n.done))
         && (!query || String(n["Content"]).toLowerCase().includes(query)));
 
@@ -119,8 +130,9 @@ function drawNotes({ animate = true } = {}) {
 
     for (const note of shown) {
         const card = document.createElement("article");
-        card.className = "note" + (note.done ? " done" : "");
+        card.className = "note" + (note.done ? " done" : "") + (note.pinned ? " pinned" : "");
         card.title = "Click to toggle done · double-click to edit";
+        card.dataset.id = note.id;
 
         const meta = document.createElement("div");
         meta.className = "meta";
@@ -140,7 +152,25 @@ function drawNotes({ animate = true } = {}) {
             renderNotes(await api.delete_note(note.id));
         });
 
-        meta.append(date, del);
+        const pin = document.createElement("button");
+        pin.className = "pin";
+        pin.title = note.pinned ? "Unpin" : "Pin to top";
+        pin.innerHTML = PIN_SVG;
+        pin.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            renderNotes(await api.pin_note(note.id));
+        });
+
+        const left = document.createElement("div");
+        left.className = "meta-left";
+        if (canDrag) left.append(makeDragHandle(card));
+        left.append(date);
+
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        actions.append(pin, del);
+
+        meta.append(left, actions);
 
         const content = document.createElement("p");
         setHighlighted(content, note["Content"], query);
@@ -162,6 +192,66 @@ function drawNotes({ animate = true } = {}) {
         card.append(meta, content);
         notesContainer.append(card);
     }
+}
+
+// Drag a card by its handle to reorder. Pointer events instead of HTML5
+// drag-and-drop, which is unreliable inside the WebKitGTK window. A card only
+// moves among cards with the same pinned state.
+function makeDragHandle(card) {
+    const handle = document.createElement("span");
+    handle.className = "drag-handle";
+    handle.title = "Drag to reorder";
+    handle.textContent = "⋮⋮";
+    handle.addEventListener("click", (e) => e.stopPropagation());
+    handle.addEventListener("dblclick", (e) => e.stopPropagation());
+
+    handle.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try { handle.setPointerCapture(e.pointerId); } catch (_) { /* still works while over the handle */ }
+        dragging = true;
+        card.classList.add("dragging");
+        const pinned = card.classList.contains("pinned");
+        const startOrder = [...notesContainer.children].map((c) => c.dataset.id).join();
+
+        const onMove = (ev) => {
+            const peers = [...notesContainer.querySelectorAll(".note")]
+                .filter((c) => c !== card && c.classList.contains("pinned") === pinned);
+            // First peer whose middle is below the pointer: drop before it.
+            const next = peers.find((c) => {
+                const r = c.getBoundingClientRect();
+                return ev.clientY < r.top + r.height / 2;
+            });
+            if (next) {
+                if (card.nextElementSibling !== next) next.before(card);
+            } else if (peers.length) {
+                const last = peers[peers.length - 1];
+                if (last.nextElementSibling !== card) last.after(card);
+            }
+            // Scroll when dragging near the top or bottom edge.
+            const box = notesContainer.getBoundingClientRect();
+            if (ev.clientY < box.top + 24) notesContainer.scrollTop -= 8;
+            else if (ev.clientY > box.bottom - 24) notesContainer.scrollTop += 8;
+        };
+        const onUp = async () => {
+            handle.removeEventListener("pointermove", onMove);
+            handle.removeEventListener("pointerup", onUp);
+            handle.removeEventListener("pointercancel", onUp);
+            card.classList.remove("dragging");
+            dragging = false;
+            const ids = [...notesContainer.querySelectorAll(".note")].map((c) => c.dataset.id);
+            if (ids.join() !== startOrder) {
+                const top = notesContainer.scrollTop;
+                renderNotes(await api.reorder_notes(ids));
+                notesContainer.scrollTop = top;
+            }
+        };
+        handle.addEventListener("pointermove", onMove);
+        handle.addEventListener("pointerup", onUp);
+        handle.addEventListener("pointercancel", onUp);
+    });
+    return handle;
 }
 
 setFilter(filterMode);
@@ -241,7 +331,7 @@ async function syncNotes() {
         const version = await api.notes_version();
         if (version === notesVersion) return;
         // Don't throw away a note that is being edited; retry on the next tick.
-        if (document.querySelector("textarea.edit")) return;
+        if (dragging || document.querySelector("textarea.edit")) return;
         notesVersion = version;
         renderNotes(await api.show_notes());
     } catch (e) {

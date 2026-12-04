@@ -155,6 +155,25 @@ class Counter:
             self._save()
         return self.notes
 
+    def pin_note(self, note_id):
+        self._refresh()
+        n = self._find(note_id)
+        if n:
+            n["pinned"] = not n.get("pinned", False)
+            self._save()
+        return self.notes
+
+    def reorder_notes(self, ids):
+        """Save a new order. Notes missing from `ids` (e.g. one just added
+        from the bar) keep their relative order at the end."""
+        self._refresh()
+        if not isinstance(ids, list):
+            return self.notes
+        rank = {note_id: i for i, note_id in enumerate(ids)}
+        self.notes.sort(key=lambda n: rank.get(n["id"], len(rank)))
+        self._save()
+        return self.notes
+
     def delete_note(self, note_id):
         self._refresh()
         self.notes = [n for n in self.notes if n["id"] != note_id]

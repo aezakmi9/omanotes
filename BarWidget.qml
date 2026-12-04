@@ -23,6 +23,9 @@ BarWidget {
       var notes = JSON.parse(raw || "[]")
       if (!Array.isArray(notes)) notes = []
       var open = notes.filter(function(n) { return n && !n.done })
+      // Same order as the window: pinned notes first.
+      var pinned = open.filter(function(n) { return n.pinned })
+      open = pinned.concat(open.filter(function(n) { return !n.pinned }))
       root.openCount = open.length
       root.firstOpen = open.length ? String(open[0].Content || "") : ""
     } catch (error) {
