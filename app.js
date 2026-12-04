@@ -194,6 +194,52 @@ function highlighted(text, query) {
     return el;
 }
 
+// --- Undo for delete / clear done -------------------------------------------
+const toast = document.getElementById("toast");
+const toastText = document.getElementById("toastText");
+const toastUndo = document.getElementById("toastUndo");
+const UNDO_MS = 6000;
+let undoItems = null;
+let undoTimer = null;
+
+// The notes about to be removed, with their positions in the saved order.
+function snapshot(pick) {
+    return allNotes
+        .map((note, index) => ({ note: JSON.parse(JSON.stringify(note)), index }))
+        .filter((it) => pick(it.note));
+}
+
+function offerUndo(items, message) {
+    if (!items.length) return;
+    undoItems = items;
+    toastText.textContent = message;
+    toast.hidden = false;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(hideToast, UNDO_MS);
+}
+
+function hideToast() {
+    toast.hidden = true;
+    undoItems = null;
+}
+
+async function undo() {
+    if (!undoItems) return;
+    const items = undoItems;
+    hideToast();
+    clearTimeout(undoTimer);
+    renderNotes(await api.restore_notes(items));
+}
+
+document.addEventListener("keydown", (e) => {
+    // Leave Ctrl+Z alone in text fields, where it undoes typing.
+    if (e.target.closest("input, textarea")) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && undoItems) {
+        e.preventDefault();
+        undo();
+    }
+});
+
 function setFilter(mode) {
     filterMode = ["all", "open", "done"].includes(mode) ? mode : "all";
     localStorage.setItem("omanotes.filter", filterMode);
@@ -268,7 +314,9 @@ function drawNotes({ animate = true } = {}) {
             e.stopPropagation();
             card.classList.add("removing");
             await new Promise((r) => setTimeout(r, 150));
+            const removed = snapshot((n) => n.id === note.id);
             renderNotes(await api.delete_note(note.id));
+            offerUndo(removed, "Note deleted");
         });
 
         const pin = document.createElement("button");
@@ -507,7 +555,12 @@ window.addEventListener("pywebviewready", async () => {
 
     document.getElementById("addNote").onclick = addNote;
     document.getElementById("closeBtn").onclick = () => api.close();
-    clearDoneBtn.onclick = async () => renderNotes(await api.clear_done());
+    clearDoneBtn.onclick = async () => {
+        const removed = snapshot((n) => n.done);
+        renderNotes(await api.clear_done());
+        offerUndo(removed, removed.length === 1 ? "1 done note cleared" : `${removed.length} done notes cleared`);
+    };
+    toastUndo.onclick = undo;
 
     input.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

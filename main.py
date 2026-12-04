@@ -187,6 +187,35 @@ class Counter:
             self._save()
             return self.notes
 
+    def restore_notes(self, items):
+        """Undo a delete: put notes back at their old positions.
+
+        `items` is [{"note": {...}, "index": n}, ...] as the UI saved them.
+        Notes whose id already exists again are skipped.
+        """
+        if not isinstance(items, list):
+            return self.notes
+        valid = [
+            it for it in items
+            if isinstance(it, dict) and isinstance(it.get("note"), dict)
+            and isinstance(it["note"].get("id"), str)
+            and isinstance(it["note"].get("Content"), str)
+        ]
+        with self._locked():
+            existing = {n["id"] for n in self.notes}
+            # Lowest index first, so earlier inserts don't shift later ones.
+            for it in sorted(valid, key=lambda it: it.get("index") or 0):
+                note = it["note"]
+                if note["id"] in existing:
+                    continue
+                index = it.get("index")
+                if not isinstance(index, int) or index < 0:
+                    index = len(self.notes)
+                self.notes.insert(min(index, len(self.notes)), note)
+                existing.add(note["id"])
+            self._save()
+            return self.notes
+
     def delete_note(self, note_id):
         with self._locked():
             self.notes = [n for n in self.notes if n["id"] != note_id]

@@ -32,6 +32,14 @@
             <!-- Notes will be rendered here -->
         </div>
 
+        <!-- Zero-height anchor: the toast floats just above the input box. -->
+        <div class="toast-anchor">
+            <div class="toast" id="toast" role="status" hidden>
+                <span id="toastText"></span>
+                <button class="link" id="toastUndo">undo</button>
+            </div>
+        </div>
+
         <div class="box">
             <textarea id="i" rows="2" placeholder="Write a note…  (Enter to add, Shift+Enter for new line)"></textarea>
             <button id="addNote">add</button>
