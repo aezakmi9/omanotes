@@ -96,6 +96,12 @@ python3 main.py --quick-add  # ask for a note with the Omarchy prompt
 python3 main.py --add "Buy milk"
 ```
 
+`--add` puts the note in the process arguments, which other users on the same machine may be able to see. To keep it private, pass `-` and send the note on standard input instead:
+
+```sh
+echo "Buy milk" | python3 main.py --add -
+```
+
 To remove it:
 
 ```sh

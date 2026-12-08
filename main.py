@@ -5,10 +5,11 @@ import fcntl
 import json
 import os
 import shutil
-import signal
 import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -48,10 +49,44 @@ THEME_DIRS = [
     os.path.join(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy", "themes"),
     os.path.expanduser("~/.config/omarchy/themes"),
 ]
-# Held by the open window for its whole life; see --toggle.
-LOCK_FILE = os.path.join(
-    os.environ.get("XDG_RUNTIME_DIR") or DATA_DIR, "omanotes.lock",
-)
+# Held by the open window for its whole life, so only one can be open.
+RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or DATA_DIR
+LOCK_FILE = os.path.join(RUNTIME_DIR, "omanotes.lock")
+# The open window listens here for --toggle and --toggle-layer.
+CONTROL_SOCKET = os.path.join(RUNTIME_DIR, "omanotes.sock")
+
+
+def _ensure_data_dir():
+    """Create the data folder, readable only by this user."""
+    os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    if os.stat(DATA_DIR).st_mode & 0o077:
+        os.chmod(DATA_DIR, 0o700)
+
+
+def _open_lock(path):
+    """Open (or create) a lock file without following a symlink."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    return os.fdopen(fd, "r+")
+
+
+def _write_private(path, text):
+    """Replace `path` with `text` atomically, through a fresh private temp file.
+
+    The temp file gets a random name and mode 0600, so no other writer shares
+    it and no link planted under a fixed name can redirect the write.
+    """
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path),
+                               prefix="." + os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def _unescape(text):
@@ -138,11 +173,8 @@ class NotesApi:
             return
         data = self._read_settings()
         data[key] = value
-        os.makedirs(DATA_DIR, exist_ok=True)
-        tmp = SETTINGS_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(data, f)
-        os.replace(tmp, SETTINGS_FILE)
+        _ensure_data_dir()
+        _write_private(SETTINGS_FILE, json.dumps(data))
 
     # --- desktop-widget mode (None in normal window mode) ---
     def _active_layer(self):
@@ -169,24 +201,31 @@ class NotesApi:
 
     # --- storage ---
     def _load(self):
-        os.makedirs(DATA_DIR, exist_ok=True)
-        if not os.path.exists(NOTES_FILE) and os.path.exists(OLD_NOTES_FILE):
+        # Under the notes lock, so a migration can't race another writer.
+        with self._notes_lock():
+            if not os.path.exists(NOTES_FILE):
+                self._migrate()
+            if os.path.exists(NOTES_FILE):
+                if os.stat(NOTES_FILE).st_mode & 0o077:
+                    os.chmod(NOTES_FILE, 0o600)
+                with open(NOTES_FILE, "r") as f:
+                    return json.load(f)
+            return []
+
+    def _migrate(self):
+        """Bring over notes from older versions. Call with the notes lock held."""
+        if os.path.exists(OLD_NOTES_FILE):
             # Copy rather than move, so the old file stays as a backup.
-            shutil.copy2(OLD_NOTES_FILE, NOTES_FILE)
-        if os.path.exists(NOTES_FILE):
-            with open(NOTES_FILE, "r") as f:
-                return json.load(f)
+            with open(OLD_NOTES_FILE, "r", encoding="utf-8") as f:
+                _write_private(NOTES_FILE, f.read())
+            return
         notes = _load_legacy()
         if notes:
             self.notes = notes
             self._save()
-        return notes
 
     def _save(self):
-        tmp = NOTES_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(self.notes, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, NOTES_FILE)
+        _write_private(NOTES_FILE, json.dumps(self.notes, ensure_ascii=False, indent=2))
 
     def _refresh(self):
         """Re-read the file, so changes from `main.py --add` aren't overwritten."""
@@ -199,11 +238,17 @@ class NotesApi:
             self.notes = notes
 
     @contextlib.contextmanager
+    def _notes_lock(self):
+        """Hold the notes lock (shared by the window, the bar and reminders)."""
+        _ensure_data_dir()
+        with _open_lock(NOTES_LOCK) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    @contextlib.contextmanager
     def _locked(self):
         """Take the notes lock and re-read the file for a read-modify-write."""
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(NOTES_LOCK, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with self._notes_lock():
             self._refresh()
             yield
 
@@ -416,13 +461,12 @@ class NotesApi:
 
 
 def _notify(note):
-    """Show a desktop notification for a due note."""
-    text = " ".join(str(note.get("Content", "")).split())
-    if len(text) > 200:
-        text = text[:199] + "…"
-    if text.startswith("-"):
-        # A note like "--exec" would otherwise be read as an option, not text.
-        text = "⁠" + text  # invisible word joiner
+    """Show a desktop notification for a due note.
+
+    The note's text is deliberately left out: notification commands get their
+    text as process arguments, which other local users may be able to read.
+    """
+    text = "A note reminder is due. Open omanotes to see it."
     app = os.path.abspath(__file__)
     if shutil.which("omarchy-notification-send"):
         cmd = [
@@ -547,10 +591,7 @@ def _track_window(stop):
         monitors = {m.get("id"): m.get("name") for m in _monitor_names().values()}
         state = {"x": x, "y": y, "w": w, "h": h, "monitor": monitors.get(window.get("monitor"))}
         if state != last:
-            tmp = WINDOW_STATE_FILE + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(state, f)
-            os.replace(tmp, WINDOW_STATE_FILE)
+            _write_private(WINDOW_STATE_FILE, json.dumps(state))
             last = state
 
 
@@ -638,13 +679,6 @@ class DesktopLayer:
             self.x, self.y = mw - self.size[0] - 30, int(mh * 0.03)
         self.x, self.y = self._clamp(self.x, self.y)
         self._apply_margins()
-        # `main.py --toggle-layer` sends SIGUSR2.
-        from gi.repository import GLib
-        try:
-            from gi.repository import GLibUnix
-            GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self._on_toggle_signal)
-        except ImportError:  # older GLib
-            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self._on_toggle_signal)
         return True
 
     def _layer_value(self):
@@ -669,10 +703,6 @@ class DesktopLayer:
         done.wait(2)
         return result[0] if result else None
 
-    def _on_toggle_signal(self):
-        self._set_mode("top" if self.mode == "bottom" else "bottom")
-        return True  # keep the handler
-
     def _set_mode(self, mode):
         self.mode = mode
         self.L.set_layer(self.window, self._layer_value())
@@ -696,10 +726,7 @@ class DesktopLayer:
         self._on_main(move)
 
     def save(self):
-        tmp = LAYER_STATE_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump({"layer": self.mode, "x": self.x, "y": self.y}, f)
-        os.replace(tmp, LAYER_STATE_FILE)
+        _write_private(LAYER_STATE_FILE, json.dumps({"layer": self.mode, "x": self.x, "y": self.y}))
 
 
 def _install_layer_hook(layer):
@@ -721,40 +748,88 @@ def _install_layer_hook(layer):
     return True
 
 
-def _signal_open_window(sig):
-    """Send a signal to the open window. Returns True if there was one."""
-    try:
-        with open(LOCK_FILE) as f:
-            pid = int(f.read().strip())
-        os.kill(pid, sig)
-        return True
-    except (OSError, ValueError):
-        return False
-
-
 def _take_window_lock():
     """Return the lock file if this process may open the window, else None.
 
     The open window keeps the lock until it exits, so a second window can't
-    start, and --toggle can find the open one.
+    start.
     """
-    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
-    lock = open(LOCK_FILE, "a+")
+    if RUNTIME_DIR == DATA_DIR:
+        _ensure_data_dir()
+    lock = _open_lock(LOCK_FILE)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.close()
         return None
-    lock.seek(0)
-    lock.truncate()
-    lock.write(str(os.getpid()))
-    lock.flush()
     return lock
 
 
-def _close_open_window():
-    """Ask the open window to quit. Returns True if there was one."""
-    return _signal_open_window(signal.SIGTERM)
+# The open window takes requests from --toggle / --toggle-layer over a Unix
+# socket that only it listens on, instead of being sent a signal by PID: a
+# stale PID could belong to some other process by then.
+
+def _send_command(command):
+    """Send a command to the open window. Returns True if it accepted it."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(CONTROL_SOCKET)
+            sock.sendall(command.encode() + b"\n")
+            return sock.recv(16).strip() == b"ok"
+    except OSError:
+        return False
+
+
+def _open_control_socket():
+    """Start listening for commands. Call only while holding the window lock,
+    which guarantees any socket file already there is a stale one."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(CONTROL_SOCKET)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old_umask = os.umask(0o177)  # socket file mode 0600
+    try:
+        server.bind(CONTROL_SOCKET)
+    except OSError:
+        server.close()
+        raise
+    finally:
+        os.umask(old_umask)
+    server.listen(4)
+    return server
+
+
+def _serve_commands(server, handlers):
+    """Run handlers[command] for each request; stops when server is closed."""
+    creds = struct.Struct("3i")  # struct ucred: pid, uid, gid
+    while True:
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            return
+        with conn:
+            try:
+                conn.settimeout(2)
+                _, uid, _ = creds.unpack(
+                    conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, creds.size))
+                if uid != os.getuid():
+                    continue
+                command = conn.recv(64).decode(errors="replace").strip()
+                handler = handlers.get(command)
+                conn.sendall(b"ok" if handler else b"unknown")
+            except OSError:
+                continue
+        if handler:
+            try:
+                handler()
+            except Exception as error:  # keep serving
+                print(f"omanotes: {command} failed: {error}", file=sys.stderr)
+
+
+def _close_windows():
+    import webview
+    for window in list(webview.windows):
+        window.destroy()
 
 
 def _quick_add():
@@ -775,7 +850,8 @@ def main():
     parser = argparse.ArgumentParser(description="omanotes desktop notes widget")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--add", metavar="TEXT",
-                        help="add a note without opening the window")
+                        help="add a note without opening the window; "
+                             "use - to read it from standard input")
     action.add_argument("--quick-add", action="store_true",
                         help="ask for a note with the Omarchy prompt and add it")
     action.add_argument("--toggle", action="store_true",
@@ -803,9 +879,12 @@ def main():
         return
 
     if args.add is not None:
-        if not args.add.strip():
+        # "-" reads the note from stdin, which keeps it out of the process
+        # arguments that other local users may be able to see.
+        text = sys.stdin.read() if args.add == "-" else args.add
+        if not text.strip():
             parser.error("--add needs some text")
-        NotesApi().add_note(args.add)
+        NotesApi().add_note(text)
         return
     if args.quick_add:
         _quick_add()
@@ -815,19 +894,22 @@ def main():
     if lock is None:
         # The window is already open.
         if args.toggle:
-            _close_open_window()
+            _send_command("close")
         elif args.toggle_layer:
-            _signal_open_window(signal.SIGUSR2)
+            _send_command("toggle-layer")
         return
+
+    try:
+        server = _open_control_socket()
+    except OSError as error:
+        # Still usable; --toggle just can't reach this window.
+        print(f"omanotes: can't listen on {CONTROL_SOCKET}: {error}", file=sys.stderr)
+        server = None
 
     # GTK takes the Wayland app id from the program name, which would otherwise
     # be "main.py". Must happen before GTK starts.
     from gi.repository import GLib
     GLib.set_prgname(APP_ID)
-
-    # SIGUSR2 (--toggle-layer) would otherwise kill a normal window; desktop
-    # mode installs its own handler for it.
-    signal.signal(signal.SIGUSR2, signal.SIG_IGN)
 
     import webview
     layer = None
@@ -836,10 +918,17 @@ def main():
         if not _install_layer_hook(layer):
             layer = None
 
+    api = NotesApi(layer)
+    if server:
+        threading.Thread(target=_serve_commands, daemon=True, args=(server, {
+            "close": _close_windows,
+            "toggle-layer": api.toggle_layer,  # does nothing in a normal window
+        })).start()
+
     webview.create_window(
         title=APP_ID,
         url="index.html",
-        js_api=NotesApi(layer),
+        js_api=api,
         width=WINDOW_SIZE[0],
         height=WINDOW_SIZE[1],
         min_size=WINDOW_MIN_SIZE,
@@ -857,6 +946,10 @@ def main():
             layer.save()
     else:
         webview.start(_start_window_tracking, gui="gtk")
+    if server:
+        server.close()
+        with contextlib.suppress(OSError):
+            os.unlink(CONTROL_SOCKET)
     lock.close()
 
 
